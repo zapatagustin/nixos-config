@@ -4,8 +4,10 @@
 local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
 local api, fn = vim.api, vim.fn
 local function ok(name) io.stdout:write("ok " .. name .. "\n") end
+-- A generous deadline: a loaded machine (a concurrent build) starts and
+-- schedules the jobs late, and a condition that holds returns at once.
 local function wait(what, cond, ms)
-  assert(vim.wait(ms or 5000, cond, 20), "timed out: " .. what)
+  assert(vim.wait(ms or 30000, cond, 20), "timed out: " .. what)
 end
 
 -- The palette mux.lua takes its colours from, loaded before it in init.lua.
@@ -94,7 +96,8 @@ local claude_a = api.nvim_get_current_buf()
 assert(#stack() == 1 and Mux.st[claude_a].name == "claude" and Mux.claude.get_active_bufnr() == claude_a, "claude did not take the start window")
 assert(Mux.nav == false, "launching an agent did not put you inside it")
 local probe = Mux.agent("probe", { "sh", "-c", 'echo "$MUX_BUF" >"$0/buf"; pwd >"$0/pwd"; sleep 1002', tmp })
-wait("probe output", function() return fn.filereadable(tmp .. "/pwd") == 1 end)
+-- A file is there before what is written to it: until its line is.
+wait("probe output", function() return fn.filereadable(tmp .. "/pwd") == 1 and #fn.readfile(tmp .. "/pwd") > 0 end)
 assert(fn.readfile(tmp .. "/buf")[1] == tostring(probe), "MUX_BUF is not the terminal's buffer")
 assert(fn.readfile(tmp .. "/pwd")[1] == a, "agent did not start in the space's directory")
 local claude_win = fn.win_findbuf(claude_a)[1]
@@ -153,7 +156,7 @@ local chatty = Mux.agent("chatty", { "sh", "-c", "sleep 1.5; for i in 1 2 3 4 5;
 Mux.notes()
 wait("working", function() return Mux.status(chatty) == "working" end)
 assert(has(" ▌ chatty\n   working"), "sidebar: " .. sidebar_text())
-wait("done after going quiet", function() return Mux.status(chatty) == "done" end, 8000)
+wait("done after going quiet", function() return Mux.status(chatty) == "done" end)
 api.nvim_set_current_win(fn.win_findbuf(chatty)[1])
 assert(Mux.status(chatty) == "idle", "visiting did not clear the agent")
 ok("watcher-working-then-done-then-idle-after-a-visit")
@@ -369,7 +372,7 @@ assert(not panel() and Mux.git[g] == nil, "lazygit runs before the sidebar is sh
 Mux.sidebar()
 local lg = Mux.git[g]
 local lg_win = lg and fn.win_findbuf(lg)[1]
-wait("lazygit to start", function() return fn.filereadable(tmp .. "/lg") == 1 end)
+wait("lazygit to start", function() return fn.filereadable(tmp .. "/lg") == 1 and #fn.readfile(tmp .. "/lg") >= 3 end)
 local started = fn.readfile(tmp .. "/lg")
 assert(lg_win and api.nvim_win_get_position(lg_win)[2] == 0 and api.nvim_win_get_width(lg_win) == Mux.W and api.nvim_win_get_position(lg_win)[1] > api.nvim_win_get_position(panel())[1] and vim.wo[lg_win].winfixwidth, "no lazygit under the panel in its column, at its fixed width")
 -- Its config: sharp single borders, the layout following the window's width
@@ -431,8 +434,15 @@ fn.rpcrequest(child, "nvim_command", "luafile " .. fn.fnameescape(here .. "/lua/
 fn.rpcrequest(child, "nvim_command", "luafile " .. fn.fnameescape(here .. "/lua/mux.lua"))
 fn.rpcrequest(child, "nvim_exec_lua", "Mux.open(...) Mux.agent('sleeper', { 'sleep', '1008' })", { c })
 fn.rpcrequest(child, "nvim_input", "<C-\\><C-n>:topleft vsplit | enew<CR>")
-vim.wait(300)
-local mode = fn.rpcrequest(child, "nvim_get_mode").mode
+-- No fixed sleep: until the split is made, then until what it scheduled has
+-- run (a callback scheduled after it runs after it).
+wait("the split in the child", function() return #fn.rpcrequest(child, "nvim_list_wins") == 2 end)
+local mode = fn.rpcrequest(child, "nvim_exec_lua", [[
+  local done
+  vim.schedule(function() done = true end)
+  vim.wait(30000, function() return done end)
+  return vim.api.nvim_get_mode().mode
+]], {})
 fn.jobstop(child)
 assert(mode == "n", "a split of an agent's window that shows something else is in mode " .. mode)
 ok("no-insert-mode-in-a-split-that-stops-showing-the-agent")
