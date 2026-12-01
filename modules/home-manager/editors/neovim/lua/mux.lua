@@ -35,6 +35,20 @@ if vim.g.mux then
 
   -- The sidebar's buffers: the agents panel and lazygit.
   local function is_panel(buf) return buf == M.side or vim.b[buf].mux_git == true end
+  -- The sidebar's width in the current tab: M.W, or half the screen for
+  -- lazygit alone, which then has the room for its diff beside its lists.
+  local function side_width()
+    for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+      if api.nvim_win_get_buf(w) == M.side then return M.W end
+    end
+    return math.max(M.W, math.floor(vim.o.columns / 2))
+  end
+  local function side_fit()
+    local width = side_width()
+    for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+      if is_panel(api.nvim_win_get_buf(w)) and api.nvim_win_get_width(w) ~= width then api.nvim_win_set_width(w, width) end
+    end
+  end
   -- Windows of a tabpage's stack: everything but the sidebar, the file tree
   -- and floats.
   local function stack_wins(tab)
@@ -73,9 +87,7 @@ if vim.g.mux then
     if not wins[1] then
       vim.cmd("botright vnew")
       -- The sidebar had the whole width: back to its own (M.sidebar).
-      for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
-        if is_panel(api.nvim_win_get_buf(w)) then api.nvim_win_set_width(w, M.W) end
-      end
+      side_fit()
       return
     end
     api.nvim_set_current_win(wins[#wins])
@@ -139,14 +151,43 @@ if vim.g.mux then
     return table.concat(out) .. "…"
   end
 
-  -- The agents panel gets the lines of its list (one spare), lazygit under it
-  -- the rest of the sidebar.
+  -- The agents panel gets the lines of its list (one spare), at most half the
+  -- column, lazygit under it the rest of the sidebar. A longer list scrolls.
   local function fit()
     for _, w in ipairs(fn.win_findbuf(M.side)) do
-      if api.nvim_win_call(w, function() return fn.winnr("j") ~= fn.winnr() end) then
-        api.nvim_win_set_height(w, api.nvim_buf_line_count(M.side) + 1)
+      local below = api.nvim_win_call(w, function() return fn.win_getid(fn.winnr("j")) end)
+      if below ~= w then
+        local column = api.nvim_win_get_height(w) + api.nvim_win_get_height(below)
+        api.nvim_win_set_height(w, math.min(api.nvim_buf_line_count(M.side) + 1, math.floor(column / 2)))
       end
     end
+  end
+
+  -- The branch checked out in `dir`'s repository, read from its HEAD file, not
+  -- from git: the panel asks every second. nil outside a repository and on a
+  -- detached HEAD. In a worktree (or a submodule) .git is a file that names
+  -- the git directory.
+  local function first_line(path)
+    local file = io.open(path)
+    if not file then return nil end
+    local line = file:read("*l")
+    file:close()
+    return line
+  end
+  function M.branch(dir)
+    local root = dir and vim.fs.root(dir, ".git")
+    if not root then return nil end
+    local gitdir = root .. "/.git"
+    local link = fn.isdirectory(gitdir) == 0 and (first_line(gitdir) or ""):match("^gitdir: (.+)$")
+    if link then gitdir = link:sub(1, 1) == "/" and link or root .. "/" .. link end
+    local branch = (first_line(gitdir .. "/HEAD") or ""):match("^ref: refs/heads/(.+)$")
+    return branch and clean(branch)
+  end
+  -- The git panel's winbar: its name and the branch. The winbar is statusline
+  -- syntax: a "%" in the branch is doubled.
+  local function git_bar(dir)
+    local branch = M.branch(dir)
+    return " GIT" .. (branch and " · " .. branch:gsub("%%", "%%%%") or "")
   end
 
   -- The agents panel: a blank line, then per space its number and directory
@@ -198,6 +239,13 @@ if vim.g.mux then
       api.nvim_buf_clear_namespace(M.side, NS, 0, -1)
       for _, m in ipairs(marks) do
         api.nvim_buf_set_extmark(M.side, NS, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+      end
+    end
+    -- The branch can change inside lazygit.
+    for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+      if vim.b[api.nvim_win_get_buf(w)].mux_git then
+        local bar = git_bar(vim.t.mux_dir)
+        if vim.wo[w].winbar ~= bar then api.nvim_set_option_value("winbar", bar, { win = w, scope = "local" }) end
       end
     end
     vim.cmd("redrawtabline")
@@ -365,26 +413,51 @@ if vim.g.mux then
     vim.cmd("startinsert")
   end
 
-  -- lazygit for M.W columns: the side panels stacked over the diff, nothing
-  -- that only fits a wide screen (command log, tips, footer, panel numbers).
+  -- lazygit's config, written when its job starts, so the colours are the live
+  -- palette (M.pal). A lazygit already running keeps the colours it started
+  -- with: 0.66.3 does not apply a rewritten config file. Its layout follows
+  -- its window instead (portraitMode auto is read on every redraw): the side
+  -- panels stacked over the diff at M.W columns, beside it when lazygit has
+  -- the room (alone or zoomed), so a switch needs no restart. Nothing that
+  -- only fits a wide screen (command log, tips, footer, panel numbers);
+  -- single sharp borders; the commits panel draws the branch graph.
   -- ecomono: the user's own lazygit config is not read. Upgrade: put it first
   -- in --use-config-file.
-  local LAZYGIT = {
-    "disableStartupPopups: true",
-    "gui:",
-    "  portraitMode: always",
-    "  showCommandLog: false",
-    "  showBottomLine: false",
-    "  showRandomTip: false",
-    "  showPanelJumps: false",
-  }
+  local function lazygit_config()
+    local function color(base, bold) return '["' .. M.pal[base] .. '"' .. (bold and ", bold" or "") .. "]" end
+    return {
+      "disableStartupPopups: true",
+      "gui:",
+      "  border: single",
+      "  portraitMode: auto",
+      "  portraitModeAutoMaxWidth: " .. M.W,
+      "  portraitModeAutoMinHeight: 0",
+      "  expandFocusedSidePanel: true",
+      "  showListFooter: false",
+      "  showCommandLog: false",
+      "  showBottomLine: false",
+      "  showRandomTip: false",
+      "  showPanelJumps: false",
+      "  theme:",
+      "    activeBorderColor: " .. color("base0A", true),
+      "    inactiveBorderColor: " .. color("base03"),
+      "    selectedLineBgColor: " .. color("base02"),
+      "    optionsTextColor: " .. color("base0D"),
+      "    defaultFgColor: " .. color("base05"),
+      "    unstagedChangesColor: " .. color("base08"),
+      "git:",
+      "  log:",
+      "    showGraph: always",
+    }
+  end
 
   -- The sidebar: the agents panel ("agents"), lazygit in a git repository
   -- ("git"), or both ("both"), stacked in one column with the agents above.
   -- Each is a toggle, like the file tree, in the current tab only: every tab
   -- starts without them. "both" opens whichever is missing, or closes both
   -- when both are shown (outside a repository: the agents panel alone).
-  -- Showing or hiding a panel evens the stack out ('equalalways'). Hidden,
+  -- Showing or hiding a panel evens the stack out ('equalalways'). The column
+  -- is M.W wide, or half the screen for lazygit alone (side_width). Hidden,
   -- lazygit keeps running, one per space; quit (q), it takes its window with
   -- it until it is shown again.
   function M.sidebar(which)
@@ -416,11 +489,11 @@ if vim.g.mux then
       agents = nil
     end
     -- Both windows keep the column's width; a split does not copy it. The
-    -- winbar is the panel's name on a band.
+    -- winbar is the panel's name on a band (and the branch, git_bar).
     local function sidebar_win(name, hl)
       for option, value in pairs({
         winfixwidth = true, number = false, relativenumber = false, signcolumn = "no", wrap = false, cursorline = name == "AGENTS",
-        winbar = " " .. name, winhighlight = hl .. "WinBar:MuxHeader,WinBarNC:MuxHeader,WinSeparator:MuxRule",
+        winbar = name == "GIT" and git_bar(dir) or " " .. name, winhighlight = hl .. "WinBar:MuxHeader,WinBarNC:MuxHeader,WinSeparator:MuxRule",
       }) do
         api.nvim_set_option_value(option, value, { win = 0, scope = "local" })
       end
@@ -449,11 +522,12 @@ if vim.g.mux then
         buf = api.nvim_get_current_buf()
         M.git[dir] = buf
         local config = fn.tempname() .. ".yml"
-        fn.writefile(LAZYGIT, config)
+        fn.writefile(lazygit_config(), config)
         fn.jobstart({ "lazygit", "--use-config-file", config }, {
           term = true,
           cwd = dir,
           on_exit = vim.schedule_wrap(function()
+            os.remove(config)
             if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
           end),
         })
@@ -466,6 +540,7 @@ if vim.g.mux then
     end
     -- The agents panel over lazygit keeps the height of its list (fit).
     if agents and show.agents then vim.wo[agents][0].winfixheight = true end
+    side_fit()
     fit()
     if opened then api.nvim_set_current_win(opened) end
     vim.cmd("wincmd =")
@@ -675,16 +750,14 @@ if vim.g.mux then
       end)
     end,
   })
-  -- The sidebar keeps its M.W columns, also after a :vsplit of one of its
-  -- windows is moved away (nvim-tree opens that way from the window it is
+  -- The sidebar keeps its width (side_width), also after a :vsplit of one of
+  -- its windows is moved away (nvim-tree opens that way from the window it is
   -- started in): with lazygit under the panel, vim widens their column for it.
-  api.nvim_create_autocmd("WinResized", {
+  -- lazygit alone follows the screen's width.
+  api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
     group = group,
     callback = function()
-      if vim.t.mux_zoom then return end
-      for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
-        if is_panel(api.nvim_win_get_buf(w)) and api.nvim_win_get_width(w) ~= M.W then api.nvim_win_set_width(w, M.W) end
-      end
+      if not vim.t.mux_zoom then side_fit() end
     end,
   })
   -- Typing anywhere means you are inside that window.

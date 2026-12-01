@@ -30,8 +30,8 @@ ok("claude-provider-has-the-required-functions")
 -- the E2E terminal instead. Without a UI the window takes the new width only
 -- when the windows are evened out.
 vim.o.columns = 160
--- Lines enough for the agents panel to fit its list (two rows per agent)
--- over lazygit, as on that terminal.
+-- Lines enough for the agents panel to show most of its list (two rows per
+-- agent, at most half the column) over lazygit, as on that terminal.
 vim.o.lines = 60
 vim.cmd("wincmd =")
 local tmp = fn.resolve(fn.tempname())
@@ -369,8 +369,18 @@ local lg_win = lg and fn.win_findbuf(lg)[1]
 wait("lazygit to start", function() return fn.filereadable(tmp .. "/lg") == 1 end)
 local started = fn.readfile(tmp .. "/lg")
 assert(lg_win and api.nvim_win_get_position(lg_win)[2] == 0 and api.nvim_win_get_width(lg_win) == Mux.W and api.nvim_win_get_position(lg_win)[1] > api.nvim_win_get_position(panel())[1] and vim.wo[lg_win].winfixwidth, "no lazygit under the panel in its column, at its fixed width")
-assert(started[1] == g and started[2] == "--use-config-file" and table.concat(fn.readfile(started[3]), "\n"):find("portraitMode: always", 1, true), "lazygit did not start in the space with its config: " .. vim.inspect(started))
-assert(api.nvim_win_get_height(panel()) == api.nvim_buf_line_count(Mux.side) + 1, "the panel does not fit its list: " .. api.nvim_win_get_height(panel()) .. " for " .. api.nvim_buf_line_count(Mux.side))
+-- Its config: sharp single borders, the layout following the window's width
+-- (stacked at Mux.W, side by side wider), the palette's colours, the graph.
+local lg_config = table.concat(fn.readfile(started[3]), "\n")
+local function config_has(text) return lg_config:find(text, 1, true) ~= nil end
+assert(started[1] == g and started[2] == "--use-config-file" and config_has("border: single") and config_has("portraitMode: auto") and config_has("portraitModeAutoMaxWidth: " .. Mux.W) and config_has("expandFocusedSidePanel: true") and config_has("showListFooter: false") and config_has("showGraph: always"), "lazygit did not start in the space with its config: " .. vim.inspect(started) .. "\n" .. lg_config)
+for key, value in pairs({ activeBorderColor = '["#D49A38", bold]', inactiveBorderColor = '["#4A3F2A"]', selectedLineBgColor = '["#2B2417"]', optionsTextColor = '["#9A8B66"]', defaultFgColor = '["#C7B999"]', unstagedChangesColor = '["#8F5B38"]' }) do
+  assert(config_has("    " .. key .. ": " .. value), "lazygit's " .. key .. " is not " .. value .. ":\n" .. lg_config)
+end
+assert(not lg_config:find("rounded", 1, true), "lazygit has rounded borders")
+-- Its list (one spare line), up to half the column.
+local fits = math.min(api.nvim_buf_line_count(Mux.side) + 1, math.floor((api.nvim_win_get_height(panel()) + api.nvim_win_get_height(lg_win)) / 2))
+assert(api.nvim_win_get_height(panel()) == fits, "the panel does not fit its list: " .. api.nvim_win_get_height(panel()) .. " for " .. api.nvim_buf_line_count(Mux.side))
 assert(not Mux.st[lg] and not vim.bo[lg].buflisted and not has("lazygit") and not Mux.tabline():find("lazygit", 1, true), "lazygit is listed as an agent, a buffer or a stack window")
 for _, row in pairs(Mux.rows) do assert(row.buf ~= lg, "a panel row goes to lazygit") end
 api.nvim_set_current_win(panel())
@@ -405,6 +415,7 @@ assert(Mux.git[g] == lg and #fn.win_findbuf(lg) == 1, "showing the sidebar again
 fn.jobstop(vim.b[lg].terminal_job_id)
 wait("lazygit to go when it quits", function() return not api.nvim_buf_is_valid(lg) end)
 assert(panel() and #api.nvim_tabpage_list_wins(0) == #stack() + 1, "lazygit quitting closed more than its window")
+assert(fn.filereadable(started[3]) == 0, "lazygit's config file outlived it")
 Mux.open(tmp)
 Mux.sidebar()
 assert(panel() and #api.nvim_tabpage_list_wins(0) == #stack() + 1 and not Mux.git[tmp], "a sidebar outside a repository has lazygit")
@@ -497,8 +508,10 @@ local function layout(name, agents, git)
   local p, gw = panel(), git_win()
   local n = #vim.tbl_filter(function(w) return w ~= p and w ~= gw end, api.nvim_tabpage_list_wins(0))
   assert(n == 2 and (p ~= nil) == agents and (gw ~= nil) == git and #api.nvim_tabpage_list_wins(0) == 2 + (agents and 1 or 0) + (git and 1 or 0), name .. ": wrong windows")
+  -- Mux.W columns, but half the screen for lazygit alone (its diff beside its lists).
+  local width = p and Mux.W or math.max(Mux.W, math.floor(vim.o.columns / 2))
   for _, w in ipairs(vim.tbl_filter(function(w) return w end, { p or false, gw or false })) do
-    assert(api.nvim_win_get_width(w) == Mux.W and api.nvim_win_get_position(w)[2] == 0, name .. ": a panel is not Mux.W columns on the left")
+    assert(api.nvim_win_get_width(w) == width and api.nvim_win_get_position(w)[2] == 0, name .. ": a panel is not " .. width .. " columns on the left: " .. api.nvim_win_get_width(w))
   end
   assert(not p or vim.wo[p].winbar == " AGENTS" and vim.wo[p].winhighlight:find("Normal:MuxPanel", 1, true) and vim.wo[p].cursorline, name .. ": agents window")
   assert(not gw or vim.wo[gw].winbar == " GIT" and vim.wo[gw].winhighlight:find("WinBar:MuxHeader", 1, true), name .. ": git window")
@@ -538,6 +551,78 @@ assert(Mux.pal.base0A == "#010203" and hl("MuxNav").bg == 0x010203 and hl("MuxBl
 _G.MiniBase16 = nil
 api.nvim_exec_autocmds("ColorScheme", {})
 ok("mux-colours-come-from-the-runtime-palette")
+
+-- Stacked, the agents panel takes at most half the column: a long list
+-- scrolls instead of squeezing lazygit.
+Mux.open(g)
+Mux.sidebar("both")
+for i = 1, 20 do
+  local buf = Mux.agent("many" .. i, { "sleep", "1018" })
+  api.nvim_win_close(fn.win_findbuf(buf)[1], true)
+end
+sidebar_text()
+local p, gw = panel(), git_win()
+local ph, gh = api.nvim_win_get_height(p), api.nvim_win_get_height(gw)
+assert(api.nvim_buf_line_count(Mux.side) > ph and gh >= ph, "a long agent list squeezes lazygit: panel " .. ph .. ", lazygit " .. gh .. ", list " .. api.nvim_buf_line_count(Mux.side))
+api.nvim_win_set_cursor(p, { api.nvim_buf_line_count(Mux.side), 0 })
+assert(api.nvim_win_call(p, function() return fn.line("w0") end) > 1, "the agents panel does not scroll its list")
+Mux.sidebar("both")
+ok("stacked-agents-panel-keeps-at-most-half-the-column")
+
+-- The git panel's winbar names the branch, read from HEAD: also in a
+-- worktree (.git is a file there), "%" shown as is, nothing on a detached
+-- HEAD or outside a repository, a new branch on the next render. lazygit
+-- alone follows the screen's width. A lazygit started after a palette
+-- change has the new colours.
+local r1, r2, r3 = tmp .. "/r1", tmp .. "/r2", tmp .. "/r3"
+fn.mkdir(r1 .. "/.git/worktrees/r2", "p")
+fn.mkdir(r1 .. "/sub", "p")
+fn.mkdir(r2, "p")
+fn.mkdir(r3 .. "/.git", "p")
+fn.writefile({ "ref: refs/heads/50%d-x" }, r1 .. "/.git/HEAD")
+fn.writefile({ "gitdir: " .. r1 .. "/.git/worktrees/r2" }, r2 .. "/.git")
+fn.writefile({ "ref: refs/heads/wt" }, r1 .. "/.git/worktrees/r2/HEAD")
+fn.writefile({ string.rep("a", 40) }, r3 .. "/.git/HEAD")
+assert(Mux.branch(r1) == "50%d-x" and Mux.branch(r1 .. "/sub") == "50%d-x" and Mux.branch(r2) == "wt" and Mux.branch(r3) == nil and Mux.branch(tmp) == nil and Mux.branch(nil) == nil, "branches: " .. vim.inspect({ Mux.branch(r1), Mux.branch(r2), Mux.branch(r3), Mux.branch(tmp) }))
+local function bar_of(dir)
+  local lgb = Mux.git[dir]
+  local w = lgb and api.nvim_buf_is_valid(lgb) and fn.win_findbuf(lgb)[1]
+  return w and api.nvim_eval_statusline(vim.wo[w].winbar, { winid = w }).str, w
+end
+local function lazygit_in(dir)
+  wait("lazygit to start in " .. dir, function()
+    local got = fn.filereadable(tmp .. "/lg") == 1 and fn.readfile(tmp .. "/lg") or {}
+    return got[1] == dir and got[3] ~= nil
+  end)
+  return fn.readfile(tmp .. "/lg")
+end
+Mux.open(r1)
+Mux.sidebar("git")
+lazygit_in(r1)
+assert(bar_of(r1) == " GIT · 50%d-x", "git winbar: " .. tostring(bar_of(r1)))
+fn.writefile({ "ref: refs/heads/main" }, r1 .. "/.git/HEAD")
+Mux.render()
+assert(bar_of(r1) == " GIT · main", "the winbar does not follow a branch switch: " .. tostring(bar_of(r1)))
+fn.writefile({ string.rep("b", 40) }, r1 .. "/.git/HEAD")
+Mux.render()
+assert(bar_of(r1) == " GIT", "a detached HEAD names a branch: " .. tostring(bar_of(r1)))
+local _, r1_win = bar_of(r1)
+vim.o.columns = 120
+api.nvim_exec_autocmds("VimResized", {})
+local narrow = api.nvim_win_get_width(r1_win)
+vim.o.columns = 160
+api.nvim_exec_autocmds("VimResized", {})
+assert(narrow == 60 and api.nvim_win_get_width(r1_win) == 80, "lazygit alone does not keep half the screen: " .. narrow .. ", " .. api.nvim_win_get_width(r1_win))
+_G.MiniBase16 = { config = { palette = { base0A = "#010203" } } }
+api.nvim_exec_autocmds("ColorScheme", {})
+Mux.open(r2)
+Mux.sidebar("git")
+local live = table.concat(fn.readfile(lazygit_in(r2)[3]), "\n")
+_G.MiniBase16 = nil
+api.nvim_exec_autocmds("ColorScheme", {})
+assert(bar_of(r2) == " GIT · wt", "worktree winbar: " .. tostring(bar_of(r2)))
+assert(live:find('activeBorderColor: ["#010203", bold]', 1, true), "lazygit did not start with the live palette:\n" .. live)
+ok("git-winbar-names-the-branch-and-lazygit-alone-takes-half-the-screen")
 
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")
