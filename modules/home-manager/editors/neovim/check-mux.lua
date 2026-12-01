@@ -30,6 +30,9 @@ ok("claude-provider-has-the-required-functions")
 -- the E2E terminal instead. Without a UI the window takes the new width only
 -- when the windows are evened out.
 vim.o.columns = 160
+-- Lines enough for the agents panel to fit its list (two rows per agent)
+-- over lazygit, as on that terminal.
+vim.o.lines = 60
 vim.cmd("wincmd =")
 local tmp = fn.resolve(fn.tempname())
 local a, b, c = tmp .. "/a", tmp .. "/b b", tmp .. "/c"
@@ -42,22 +45,31 @@ local function sidebar_text()
   return table.concat(api.nvim_buf_get_lines(Mux.side, 0, -1, false), "\n")
 end
 local function has(text) return sidebar_text():find(text, 1, true) ~= nil end
+-- The highlight groups of the panel's line `lnum` (extmarks), in column order.
+local function groups(lnum)
+  local ns = api.nvim_get_namespaces().mux
+  local out = {}
+  for _, m in ipairs(api.nvim_buf_get_extmarks(Mux.side, ns, { lnum - 1, 0 }, { lnum - 1, -1 }, { details = true })) do
+    out[#out + 1] = m[4].hl_group
+  end
+  return table.concat(out, " ")
+end
 
 -- A new space: one stack window, nothing started, the sidebar hidden until
 -- <leader>ms shows it on the left.
 Mux.open(a)
 assert(#api.nvim_list_tabpages() == 1 and fn.getcwd(-1, 0) == a, "first space did not reuse the unused tab")
 assert(#api.nvim_tabpage_list_wins(0) == 1 and #stack() == 1 and api.nvim_get_current_win() == stack()[1], "the space does not start as one focused window without the sidebar")
-assert(next(Mux.st) == nil and has(">1 a"), "a new space started an agent or is not listed: " .. sidebar_text())
+assert(next(Mux.st) == nil and has("\n 1 a") and groups(2) == "MuxSpaceCur", "a new space started an agent or is not listed: " .. sidebar_text())
 fn.maparg("<leader>ms", "n", false, true).callback()
 local side = vim.tbl_filter(function(w) return api.nvim_win_get_buf(w) == Mux.side end, api.nvim_tabpage_list_wins(0))[1]
-assert(side and api.nvim_win_get_position(side)[2] == 0 and api.nvim_win_get_width(side) == 28, "<leader>ms did not show a 28-column sidebar on the left")
+assert(side and api.nvim_win_get_position(side)[2] == 0 and api.nvim_win_get_width(side) == Mux.W, "<leader>ms did not show a sidebar of Mux.W columns on the left")
 api.nvim_set_current_win(stack()[1])
 ok("open-starts-without-the-sidebar-and-leader-ms-shows-it")
 
 -- Navigating: plain hjkl move between windows until <CR> enters one, and
 -- <Esc> steps back out. In the panel j and k are list motions up to its
--- edges, here its one line.
+-- edges, here its two lines (a blank one and the space).
 local function press(lhs) return fn.maparg(lhs, "n", false, true).callback() end
 assert(Mux.nav == true and press("h"):find("wincmd h") and press("j"):find("wincmd j"), "a new mux does not start navigating")
 press("<CR>")
@@ -65,12 +77,15 @@ assert(Mux.nav == false and press("h") == "h" and press("<CR>") == "<CR>", "ente
 press("<Esc>")
 assert(Mux.nav == true and Mux.tabline():find("%#MuxNav# NAV ", 1, true), "escape did not step back out, or the tabline does not say so")
 api.nvim_set_current_win(side)
-assert(press("j"):find("wincmd j") and press("k"):find("wincmd k") and press("l"):find("wincmd l"), "j and k past the panel's edges do not leave it")
+api.nvim_win_set_cursor(side, { 2, 0 })
+assert(press("j"):find("wincmd j") and press("l"):find("wincmd l"), "j past the panel's last line does not leave it")
+api.nvim_win_set_cursor(side, { 1, 0 })
+assert(press("k"):find("wincmd k"), "k past the panel's first line does not leave it")
 api.nvim_set_current_win(stack()[1])
 ok("navigate-with-hjkl-enter-and-escape")
 
 -- Launching: the first item takes the start window, the next ones split the
--- newest window as Hyprland's dwindle layout does; the panel keeps its 28 columns.
+-- newest window as Hyprland's dwindle layout does; the panel keeps its Mux.W columns.
 vim.cmd("ClaudeCode")
 local claude_a = api.nvim_get_current_buf()
 assert(#stack() == 1 and Mux.st[claude_a].name == "claude" and Mux.claude.get_active_bufnr() == claude_a, "claude did not take the start window")
@@ -88,9 +103,16 @@ local cr, cc, cw, ch = box(claude_win)
 local pr, pc, pw, ph = box(probe_win)
 assert(pc > cc + cw and pr == cr and ph == ch, "2: the second window is not right of the first at full height")
 assert(#stack() == 2 and api.nvim_win_get_position(0)[2] > api.nvim_win_get_position(claude_win)[2], "second item is not right of the first")
--- Halves of what the 28-column panel leaves (one column per separator).
-local function halves(w1, w2) return math.abs(w1 - w2) <= 1 and w1 + w2 + 1 == vim.o.columns - 28 - 1 end
-assert(halves(api.nvim_win_get_width(claude_win), api.nvim_win_get_width(0)) and api.nvim_win_get_width(side) == 28, "the two items do not split the width beside a 28-column panel")
+-- Halves of what the sidebar leaves (one column per separator), at the
+-- sidebar's live width.
+local function sidew()
+  for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+    if api.nvim_win_get_position(w)[2] == 0 and (api.nvim_win_get_buf(w) == Mux.side or vim.b[api.nvim_win_get_buf(w)].mux_git) then return api.nvim_win_get_width(w) end
+  end
+  return -1 -- no sidebar: no separator either
+end
+local function halves(w1, w2) return math.abs(w1 - w2) <= 1 and w1 + w2 + 1 == vim.o.columns - sidew() - 1 end
+assert(halves(api.nvim_win_get_width(claude_win), api.nvim_win_get_width(0)) and api.nvim_win_get_width(side) == Mux.W, "the two items do not split the width beside the panel")
 Mux.notes()
 assert(#stack() == 3 and api.nvim_buf_get_name(0) == a .. "/todo.md" and Mux.st[api.nvim_get_current_buf()] == nil, "notes did not open in the stack")
 local notes_win = api.nvim_get_current_win()
@@ -115,7 +137,8 @@ Mux.open(b, "c")
 local claude_b = api.nvim_get_current_buf()
 assert(#api.nvim_list_tabpages() == 2 and fn.getcwd(-1, 0) == b and Mux.st[claude_b].dir == b, "second space is wrong")
 assert(#api.nvim_tabpage_list_wins(0) == 1 and #stack() == 1, "second space is not claude alone")
-assert(has(" 1 a\n   claude   idle\n   probe    idle\n   claude 2 idle\n>2 b b\n   claude   idle"), "sidebar: " .. sidebar_text())
+assert(sidebar_text() == "\n 1 a\n ▌ claude\n   idle\n ▌ probe\n   idle\n ▌ claude 2\n   idle\n\n 2 b b\n ▌ claude\n   idle", "sidebar: " .. sidebar_text())
+assert(groups(2) == "MuxSpace" and groups(10) == "MuxSpaceCur" and groups(3) == "MuxIdle MuxTitle" and groups(4) == "MuxIdle", "panel colours: " .. groups(2) .. "|" .. groups(10) .. "|" .. groups(3) .. "|" .. groups(4))
 Mux.open(a)
 assert(#api.nvim_list_tabpages() == 2 and fn.getcwd(-1, 0) == a, "reopening a space made a new tab")
 assert(not pcall(Mux.open, tmp, "x"), "bad SPEC accepted")
@@ -126,7 +149,7 @@ ok("spaces-listed-with-their-agents-and-reopen-switches")
 local chatty = Mux.agent("chatty", { "sh", "-c", "sleep 1.5; for i in 1 2 3 4 5; do echo line $i; sleep 0.2; done; sleep 1003" })
 Mux.notes()
 wait("working", function() return Mux.status(chatty) == "working" end)
-assert(has("   chatty   working"), "sidebar: " .. sidebar_text())
+assert(has(" ▌ chatty\n   working"), "sidebar: " .. sidebar_text())
 wait("done after going quiet", function() return Mux.status(chatty) == "done" end, 8000)
 api.nvim_set_current_win(fn.win_findbuf(chatty)[1])
 assert(Mux.status(chatty) == "idle", "visiting did not clear the agent")
@@ -137,7 +160,7 @@ local hook = string.format([["%s" --server "$NVIM" --remote-expr "v:lua.Mux.sign
 local hooked = Mux.agent("hooked", { "sh", "-c", hook })
 Mux.notes()
 wait("signal through $NVIM", function() return Mux.status(hooked) == "blocked" end)
-assert(has("   hooked   blocked"), "sidebar: " .. sidebar_text())
+assert(has(" ▌ hooked\n   blocked"), "sidebar: " .. sidebar_text())
 ok("hook-signals-its-buffer-through-NVIM")
 
 -- The jump: blocked first, then finished; and the sidebar rows are targets.
@@ -161,22 +184,23 @@ assert(api.nvim_get_current_buf() == probe and api.nvim_tabpage_get_number(0) ==
 ok("jump-order-and-panel-rows-go-to-agents-across-spaces")
 
 -- What each agent is doing: the title its program gives the terminal (OSC 0
--- or 2) on a line under its row, kept current by the panel's timer, a target
--- like the row. Nothing (no term:// name) before the program sets one.
+-- or 2) on its first row, its name and status under it, kept current by the
+-- panel's timer; both rows are targets. Its name (no term:// name) before
+-- the program sets one.
 local titled = Mux.agent("titled", { "sh", "-c", [[sleep 0.5; printf '\033]0;First topic\007'; while [ ! -e "$0/t2" ]; do sleep 0.1; done; printf '\033]2;Second topic\007'; sleep 1009]], tmp })
-assert(has("   titled   ") and not sidebar_text():find("   titled   %a+\n     ") and not has("term://"), "an agent without a title shows one: " .. sidebar_text())
+assert(sidebar_text():find(" ▌ titled\n   %a+\n") and not has("term://"), "an agent without a title shows one: " .. sidebar_text())
 local function line_of(text) -- in the panel as the timer left it
   for lnum, line in ipairs(api.nvim_buf_get_lines(Mux.side, 0, -1, false)) do
     if line == text then return lnum end
   end
 end
-wait("the first title", function() return line_of("     First topic") end)
-local first = line_of("     First topic")
-assert(api.nvim_buf_get_lines(Mux.side, first - 2, first - 1, false)[1]:find("^   titled ") and Mux.rows[first].buf == titled, "the title is not under its agent's row, or not its target: " .. sidebar_text())
+wait("the first title", function() return line_of(" ▌ First topic") end)
+local first = line_of(" ▌ First topic")
+assert(api.nvim_buf_get_lines(Mux.side, first, first + 1, false)[1]:find("^   titled · %a+$") and Mux.rows[first].buf == titled and Mux.rows[first + 1].buf == titled, "the name is not under its agent's title, or a row is not its target: " .. sidebar_text())
 fn.writefile({}, tmp .. "/t2")
-wait("the changed title", function() return line_of("     Second topic") and not line_of("     First topic") end)
+wait("the changed title", function() return line_of(" ▌ Second topic") and not line_of(" ▌ First topic") end)
 api.nvim_set_current_win(panel())
-api.nvim_win_set_cursor(0, { line_of("     Second topic"), 0 })
+api.nvim_win_set_cursor(0, { line_of(" ▌ Second topic"), 0 })
 fn.maparg("<CR>", "n", false, true).callback()
 assert(api.nvim_get_current_buf() == titled, "enter on the title line did not go to its agent")
 fn.jobstop(vim.b[titled].terminal_job_id)
@@ -189,7 +213,7 @@ local tab2 = api.nvim_get_current_tabpage()
 assert(#api.nvim_list_tabpages() == 3 and vim.t.mux_dir == a and not panel() and #stack() == 1, "new tab is not a second tab of the space, without the panel")
 assert(select(2, sidebar_text():gsub("%d a\n", "")) == 1, "the space is listed more than once: " .. sidebar_text())
 local extra = Mux.agent("extra", { "sleep", "1006" })
-assert(has("   extra    idle") and Mux.tabline():find("%%#TabLineSel# 2 extra "), "tabline: " .. Mux.tabline())
+assert(has(" ▌ extra\n   idle") and Mux.tabline():find("%%#TabLineSel# 2 extra "), "tabline: " .. Mux.tabline())
 -- A tab is named after the window it last had focus in, "+N" for the rest.
 api.nvim_tabpage_set_win(api.nvim_list_tabpages()[1], fn.win_findbuf(probe)[1])
 assert(Mux.tabline():find(" 1 probe +5 ", 1, true), "tabline: " .. Mux.tabline())
@@ -210,7 +234,7 @@ local before = #stack()
 Mux.send(2)
 assert(api.nvim_tabpage_get_number(0) == 1 and #stack() == before - 1, "send did not take the window away and stay here")
 assert(#fn.win_findbuf(probe) == 1 and api.nvim_win_get_tabpage(fn.win_findbuf(probe)[1]) == tab2, "the window is not in tab 2")
-assert(Mux.st[probe] and has("   probe    "), "the agent did not survive the move")
+assert(Mux.st[probe] and has(" ▌ probe\n"), "the agent did not survive the move")
 Mux.send(9) -- neither an existing tab nor the next one
 assert(#stack() == before - 1 and #api.nvim_list_tabpages() == 3, "send to a tab that cannot exist did something")
 api.nvim_set_current_win(fn.win_findbuf(claude_a)[1])
@@ -253,7 +277,7 @@ vim.cmd("stopinsert | edit " .. fn.fnameescape(c .. "/notes.txt"))
 wait("the agent to get its window back", function() return #fn.win_findbuf(busy) == 1 and #stack() == 2 end)
 local busy_win = fn.win_findbuf(busy)[1]
 assert(api.nvim_buf_get_name(0) == c .. "/notes.txt" and api.nvim_win_get_position(0)[2] > api.nvim_win_get_position(busy_win)[2], "the file is not right of the agent")
-assert(halves(api.nvim_win_get_width(busy_win), api.nvim_win_get_width(0)) and api.nvim_win_get_width(panel()) == 28, "the file and the agent do not split the width beside a 28-column panel")
+assert(halves(api.nvim_win_get_width(busy_win), api.nvim_win_get_width(0)) and api.nvim_win_get_width(panel()) == Mux.W, "the file and the agent do not split the width beside the panel")
 api.nvim_set_current_win(panel())
 vim.cmd("edit " .. fn.fnameescape(c .. "/other.txt"))
 wait("the panel to get its window back", function() return panel() ~= nil and #stack() == 3 end)
@@ -270,7 +294,7 @@ for lnum, row in pairs(Mux.rows) do
 end
 local went, err = pcall(fn.maparg("<CR>", "n", false, true).callback)
 assert(went, "enter on the row of an agent without a window: " .. tostring(err))
-assert(api.nvim_get_current_buf() == busy and #stack() == 1 and api.nvim_win_get_width(panel()) == 28, "the agent is not back right of a 28-column panel")
+assert(api.nvim_get_current_buf() == busy and #stack() == 1 and api.nvim_win_get_width(panel()) == Mux.W, "the agent is not back right of a Mux.W-column panel")
 ok("a-panel-row-reaches-its-agent-after-the-stack-was-closed")
 
 -- <leader>fb lists the files of this space (telescope stubbed: not loaded
@@ -304,7 +328,7 @@ assert(#stack() == 2, "a file the stack already shows got a second window")
 ok("a-file-already-in-the-stack-is-gone-to-not-opened-twice")
 
 -- Zoom, as Hyprland's fullscreen: the focused window takes the whole stack
--- beside the 28-column panel and the same key gives back the exact sizes. A
+-- beside the panel and the same key gives back the exact sizes. A
 -- window opened while zoomed unzooms first; after one closed, unzooming
 -- evens the sizes out.
 assert(Mux.zoom and fn.maparg("<M-f>", "n", false, true).callback == Mux.zoom and fn.maparg("<M-f>", "t", false, true).callback == Mux.zoom, "alt+f does not zoom in normal and terminal mode")
@@ -312,7 +336,7 @@ busy_win = fn.win_findbuf(busy)[1]
 api.nvim_set_current_win(busy_win)
 local sizes, busy_width = fn.winrestcmd(), api.nvim_win_get_width(busy_win)
 fn.maparg("<leader>mf", "n", false, true).callback()
-assert(api.nvim_win_get_width(0) == vim.o.columns - 28 - 3 and api.nvim_win_get_width(panel()) == 28, "the zoomed window does not take the stack: " .. api.nvim_win_get_width(0))
+assert(api.nvim_win_get_width(0) == vim.o.columns - sidew() - 3 and api.nvim_win_get_width(panel()) == Mux.W, "the zoomed window does not take the stack: " .. api.nvim_win_get_width(0))
 fn.maparg("<leader>mf", "n", false, true).callback()
 assert(fn.winrestcmd() == sizes and vim.t.mux_zoom == nil, "unzooming did not give the sizes back")
 Mux.zoom()
@@ -344,9 +368,9 @@ local lg = Mux.git[g]
 local lg_win = lg and fn.win_findbuf(lg)[1]
 wait("lazygit to start", function() return fn.filereadable(tmp .. "/lg") == 1 end)
 local started = fn.readfile(tmp .. "/lg")
-assert(lg_win and api.nvim_win_get_position(lg_win)[2] == 0 and api.nvim_win_get_width(lg_win) == 28 and api.nvim_win_get_position(lg_win)[1] > api.nvim_win_get_position(panel())[1] and vim.wo[lg_win].winfixwidth, "no lazygit under the panel in its column, at its fixed width")
+assert(lg_win and api.nvim_win_get_position(lg_win)[2] == 0 and api.nvim_win_get_width(lg_win) == Mux.W and api.nvim_win_get_position(lg_win)[1] > api.nvim_win_get_position(panel())[1] and vim.wo[lg_win].winfixwidth, "no lazygit under the panel in its column, at its fixed width")
 assert(started[1] == g and started[2] == "--use-config-file" and table.concat(fn.readfile(started[3]), "\n"):find("portraitMode: always", 1, true), "lazygit did not start in the space with its config: " .. vim.inspect(started))
-assert(api.nvim_win_get_height(panel()) == api.nvim_buf_line_count(Mux.side) + 1, "the panel does not fit its list")
+assert(api.nvim_win_get_height(panel()) == api.nvim_buf_line_count(Mux.side) + 1, "the panel does not fit its list: " .. api.nvim_win_get_height(panel()) .. " for " .. api.nvim_buf_line_count(Mux.side))
 assert(not Mux.st[lg] and not vim.bo[lg].buflisted and not has("lazygit") and not Mux.tabline():find("lazygit", 1, true), "lazygit is listed as an agent, a buffer or a stack window")
 for _, row in pairs(Mux.rows) do assert(row.buf ~= lg, "a panel row goes to lazygit") end
 api.nvim_set_current_win(panel())
@@ -363,7 +387,7 @@ vim.cmd("vsplit | wincmd H | vertical resize 30")
 local tree_win = api.nvim_get_current_win()
 -- What vim does after the resize; nvim -l never reaches the loop that fires it.
 api.nvim_exec_autocmds("WinResized", {})
-assert(api.nvim_win_get_width(panel()) == 28 and api.nvim_win_get_width(lg_win) == 28, "a split moved out of the sidebar widened it to " .. api.nvim_win_get_width(lg_win))
+assert(api.nvim_win_get_width(panel()) == Mux.W and api.nvim_win_get_width(lg_win) == Mux.W, "a split moved out of the sidebar widened it to " .. api.nvim_win_get_width(lg_win))
 api.nvim_win_close(tree_win, true)
 api.nvim_set_current_win(lg_win)
 local bar = fn.winrestcmd()
@@ -429,6 +453,91 @@ assert(shown():find(" todo.md +1 ", 1, true), "the tab does not name its focused
 Mux.signal(named, "blocked")
 assert(Mux.tabline():find("+1%$MuxBlocked$ ! ", 1, true) and shown():find(" todo.md +1 ! ", 1, true), "a blocked agent does not mark its tab: " .. shown())
 ok("tab-labels-are-titles-escaped-cleaned-and-cut")
+
+-- Both rows of an agent in the panel go to it; a space's header and the
+-- blank lines go nowhere.
+local rowed = Mux.agent("rowed", { "sleep", "1016" })
+vim.b[rowed].term_title = "Row title"
+Mux.sidebar("agents")
+sidebar_text()
+local title_row = line_of(" ▌ Row title")
+assert(title_row and api.nvim_buf_get_lines(Mux.side, title_row, title_row + 1, false)[1]:find("^   rowed · %a+$"), "panel: " .. sidebar_text())
+for _, lnum in ipairs({ title_row, title_row + 1 }) do
+  api.nvim_set_current_win(panel())
+  api.nvim_win_set_cursor(0, { lnum, 0 })
+  fn.maparg("<CR>", "n", false, true).callback()
+  assert(api.nvim_get_current_buf() == rowed, "enter on row " .. lnum .. " did not go to its agent")
+end
+api.nvim_set_current_win(panel())
+for lnum, line in ipairs(api.nvim_buf_get_lines(Mux.side, 0, -1, false)) do
+  if line == "" or line:find("^ %d") then
+    api.nvim_win_set_cursor(0, { lnum, 0 })
+    fn.maparg("<CR>", "n", false, true).callback()
+    assert(api.nvim_get_current_win() == panel() and not Mux.rows[lnum], "enter on '" .. line .. "' did something")
+  end
+end
+ok("enter-on-both-rows-of-an-agent-goes-to-it-and-headers-do-nothing")
+
+-- The two panels open alone or stacked, each with its own key, at the
+-- sidebar's width, each with its name on a band; zooming a stack window
+-- gives every layout back.
+for _, key in ipairs({ "<leader>ma", "<leader>mg", "<leader>ms" }) do
+  assert(fn.maparg(key, "n", false, true).callback, key .. " is not mapped")
+end
+Mux.open(g)
+Mux.tab()
+Mux.agent("zz", { "sleep", "1017" })
+Mux.notes()
+local function git_win()
+  local lgb = Mux.git[g]
+  if not (lgb and api.nvim_buf_is_valid(lgb)) then return nil end
+  return vim.tbl_filter(function(w) return api.nvim_win_get_tabpage(w) == api.nvim_get_current_tabpage() end, fn.win_findbuf(lgb))[1]
+end
+local function layout(name, agents, git)
+  local p, gw = panel(), git_win()
+  local n = #vim.tbl_filter(function(w) return w ~= p and w ~= gw end, api.nvim_tabpage_list_wins(0))
+  assert(n == 2 and (p ~= nil) == agents and (gw ~= nil) == git and #api.nvim_tabpage_list_wins(0) == 2 + (agents and 1 or 0) + (git and 1 or 0), name .. ": wrong windows")
+  for _, w in ipairs(vim.tbl_filter(function(w) return w end, { p or false, gw or false })) do
+    assert(api.nvim_win_get_width(w) == Mux.W and api.nvim_win_get_position(w)[2] == 0, name .. ": a panel is not Mux.W columns on the left")
+  end
+  assert(not p or vim.wo[p].winbar == " AGENTS" and vim.wo[p].winhighlight:find("Normal:MuxPanel", 1, true) and vim.wo[p].cursorline, name .. ": agents window")
+  assert(not gw or vim.wo[gw].winbar == " GIT" and vim.wo[gw].winhighlight:find("WinBar:MuxHeader", 1, true), name .. ": git window")
+  assert(not (p and gw) or api.nvim_win_get_position(gw)[1] > api.nvim_win_get_position(p)[1], name .. ": lazygit is not under the agents panel")
+  api.nvim_set_current_win(fn.win_findbuf(fn.bufnr(g .. "/todo.md"))[1])
+  local sizes = fn.winrestcmd()
+  Mux.zoom()
+  local zoomed = (agents or git) and vim.o.columns - sidew() - 3 or vim.o.columns - 2
+  assert(api.nvim_win_get_width(0) == zoomed, name .. ": zoomed width " .. api.nvim_win_get_width(0))
+  Mux.zoom()
+  assert(fn.winrestcmd() == sizes, name .. ": unzooming did not give the layout back")
+end
+layout("none", false, false)
+Mux.sidebar("agents")
+layout("agents only", true, false)
+Mux.sidebar("git")
+layout("both from agents", true, true)
+Mux.sidebar("agents")
+layout("git only", false, true)
+Mux.sidebar("both")
+layout("both from git", true, true)
+Mux.sidebar("both")
+layout("both closed", false, false)
+Mux.sidebar("git")
+layout("git alone", false, true)
+Mux.sidebar("git")
+layout("git closed", false, false)
+ok("agents-and-git-panels-open-alone-or-stacked-and-zoom-restores-each")
+
+-- The colours come from one palette: stylix's (through mini.base16) when it
+-- is set up, the dither scheme without it.
+local function hl(name) return api.nvim_get_hl(0, { name = name }) end
+assert(Mux.pal.base0A == "#D49A38" and hl("MuxNav").bg == 0xD49A38 and hl("MuxBlocked").fg == 0xD49A38 and hl("MuxPanel").bg == 0x1F1A12, "the Mux groups are not the dither palette")
+_G.MiniBase16 = { config = { palette = { base0A = "#010203" } } }
+api.nvim_exec_autocmds("ColorScheme", {})
+assert(Mux.pal.base0A == "#010203" and hl("MuxNav").bg == 0x010203 and hl("MuxBlocked").fg == 0x010203 and hl("MuxPanel").bg == 0x1F1A12, "the Mux groups do not follow mini.base16's palette")
+_G.MiniBase16 = nil
+api.nvim_exec_autocmds("ColorScheme", {})
+ok("mux-colours-come-from-the-runtime-palette")
 
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")

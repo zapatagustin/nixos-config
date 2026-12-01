@@ -8,9 +8,10 @@
 -- The agents are the point, not the editor. One tabpage per project (a
 -- "space"). Each has a stack: it starts as the start screen, and claude, omp
 -- and the notes file open in it as windows do in Hyprland's dwindle layout
--- (see place()). <leader>ms shows the sidebar on the left of a tab, which
--- lists every space with its agents and what they are doing, with lazygit
--- under it in a git repository; it starts hidden. A space can have several
+-- (see place()). The sidebar on the left of a tab has two panels: the agents
+-- panel (<leader>ma), which lists every space with its agents and what they
+-- are doing, and lazygit (<leader>mg) in a git repository; <leader>ms shows
+-- both, stacked. It starts hidden. A space can have several
 -- tabs, for when it runs more agents than fit on one screen; the tabline
 -- lists the tabs of the current space. The rest is stock vim: CTRL-W,
 -- :split, :q.
@@ -18,6 +19,7 @@ if vim.g.mux then
   local api, fn = vim.api, vim.fn
   local M = { st = {}, rows = {}, last = {}, git = {} }
   _G.Mux = M
+  M.W = 32 -- the sidebar's width
   -- The config this server loaded. `dev` compares it with the current one: a
   -- server that outlives a rebuild keeps running the old code.
   -- ($MYVIMRC is not set yet while the config is being sourced.)
@@ -31,12 +33,14 @@ if vim.g.mux then
   api.nvim_buf_set_name(M.side, "agents")
   vim.bo[M.side].filetype = "mux"
 
-  -- Windows of a tabpage's stack: everything but the sidebar (the agents panel
-  -- and lazygit), the file tree and floats.
+  -- The sidebar's buffers: the agents panel and lazygit.
+  local function is_panel(buf) return buf == M.side or vim.b[buf].mux_git == true end
+  -- Windows of a tabpage's stack: everything but the sidebar, the file tree
+  -- and floats.
   local function stack_wins(tab)
     return vim.tbl_filter(function(w)
       local buf = api.nvim_win_get_buf(w)
-      return buf ~= M.side and not vim.b[buf].mux_git and vim.bo[buf].filetype ~= "NvimTree" and api.nvim_win_get_config(w).relative == ""
+      return not is_panel(buf) and vim.bo[buf].filetype ~= "NvimTree" and api.nvim_win_get_config(w).relative == ""
     end, api.nvim_tabpage_list_wins(tab))
   end
   -- The tabpages of a space, in order, and the one it was last seen on.
@@ -68,9 +72,9 @@ if vim.g.mux then
     local wins = stack_wins(0)
     if not wins[1] then
       vim.cmd("botright vnew")
-      -- The panel had the whole width: back to its own (M.sidebar).
+      -- The sidebar had the whole width: back to its own (M.sidebar).
       for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
-        if api.nvim_win_get_buf(w) == M.side then api.nvim_win_set_width(w, 28) end
+        if is_panel(api.nvim_win_get_buf(w)) then api.nvim_win_set_width(w, M.W) end
       end
       return
     end
@@ -145,37 +149,56 @@ if vim.g.mux then
     end
   end
 
+  -- The agents panel: a blank line, then per space its number and directory
+  -- (brighter for the current space), and per agent two rows, both targets
+  -- for <CR>: what it is doing (its title, cut at the panel's width) behind a
+  -- bar in its status colour, and under it its name and status. An agent
+  -- without a title has its name on the first row and only its status under
+  -- it. A blank line between spaces. Colours are extmarks, redone only when
+  -- the text or the current space changes.
+  local NS = api.nvim_create_namespace("mux")
   local function render()
-    local lines, rows, seen, n = {}, {}, {}, 0
+    local lines, rows, marks, seen, n = { "" }, {}, {}, {}, 0
+    local function mark(col, end_col, hl) marks[#marks + 1] = { #lines - 1, col, end_col or #lines[#lines], hl } end
     for _, tab in ipairs(api.nvim_list_tabpages()) do
       local dir = vim.t[tab].mux_dir
       if dir and not seen[dir] then
         seen[dir], n = true, n + 1
-        lines[#lines + 1] = (dir == vim.t.mux_dir and ">" or " ") .. n .. " " .. vim.fs.basename(dir)
-        rows[#lines] = { dir = dir }
+        if n > 1 then lines[#lines + 1] = "" end
+        lines[#lines + 1] = " " .. n .. " " .. clean(vim.fs.basename(dir))
+        mark(1, nil, dir == vim.t.mux_dir and "MuxSpaceCur" or "MuxSpace")
         for _, buf in ipairs(api.nvim_list_bufs()) do
-          if M.st[buf] and M.st[buf].dir == dir then
-            lines[#lines + 1] = string.format("   %-8s %s", M.st[buf].name, M.status(buf))
+          local s = M.st[buf]
+          if s and s.dir == dir then
+            local status = M.status(buf)
+            local hl = "Mux" .. status:sub(1, 1):upper() .. status:sub(2)
+            lines[#lines + 1] = " ▌ " .. M.label(buf, M.W - 4)
             rows[#lines] = { buf = buf }
-            -- What it is doing: the title the program gives its terminal
-            -- (claude starts with "✳ Claude Code", omp with "π > <dir>"), on a
-            -- line of its own that the panel cuts at its width. Until a
-            -- program sets one, nvim reports the term:// name it started as.
-            local title = vim.b[buf].term_title or ""
-            if title ~= "" and not title:find("^term://") and title ~= M.st[buf].base then
-              lines[#lines + 1] = "     " .. title
-              rows[#lines] = { buf = buf }
-            end
+            mark(1, 4, hl) -- ▌ is 3 bytes
+            mark(5, nil, "MuxTitle")
+            local meta = agent_title(buf) and s.name .. " · " or ""
+            lines[#lines + 1] = "   " .. meta .. status
+            rows[#lines] = { buf = buf }
+            if meta ~= "" then mark(3, 3 + #meta, "MuxMeta") end
+            mark(3 + #meta, nil, hl)
           end
         end
       end
     end
     M.rows = rows
-    if table.concat(lines, "\n") ~= table.concat(api.nvim_buf_get_lines(M.side, 0, -1, false), "\n") then
-      vim.bo[M.side].modifiable = true
-      api.nvim_buf_set_lines(M.side, 0, -1, false, lines)
-      vim.bo[M.side].modifiable = false
-      fit()
+    local text = table.concat(lines, "\n")
+    if text .. "\n" .. tostring(vim.t.mux_dir) ~= M.drawn then
+      M.drawn = text .. "\n" .. tostring(vim.t.mux_dir)
+      if text ~= table.concat(api.nvim_buf_get_lines(M.side, 0, -1, false), "\n") then
+        vim.bo[M.side].modifiable = true
+        api.nvim_buf_set_lines(M.side, 0, -1, false, lines)
+        vim.bo[M.side].modifiable = false
+        fit()
+      end
+      api.nvim_buf_clear_namespace(M.side, NS, 0, -1)
+      for _, m in ipairs(marks) do
+        api.nvim_buf_set_extmark(M.side, NS, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+      end
     end
     vim.cmd("redrawtabline")
   end
@@ -183,20 +206,6 @@ if vim.g.mux then
   -- Statuses change with time (working -> done), not only with events.
   M.timer = vim.uv.new_timer()
   M.timer:start(1000, 1000, vim.schedule_wrap(render))
-  api.nvim_buf_call(M.side, function()
-    vim.cmd([[
-      syntax match MuxSpace /^.\d\+ .*/
-      syntax match MuxBlocked /blocked$/
-      syntax match MuxDone /done$/
-      syntax match MuxWorking /working$/
-      syntax match MuxIdle /idle$/
-      syntax match MuxTitle /^     .*/
-      highlight default link MuxSpace Title
-      highlight default link MuxWorking DiagnosticInfo
-      highlight default link MuxIdle Comment
-      highlight default link MuxTitle Comment
-    ]])
-  end)
 
   -- The colours, one palette for every Mux* group. stylix's neovim target
   -- hands the base16 scheme to mini.base16 (MiniBase16.config.palette), which
@@ -210,9 +219,18 @@ if vim.g.mux then
     base0C = "#7FA08C", base0D = "#9A8B66", base0E = "#A97E4F", base0F = "#6B4A2E",
   }
   local HL = {
+    MuxPanel = { fg = "base05", bg = "base01" },
+    MuxHeader = { fg = "base06", bg = "base02", bold = true },
+    MuxSpace = { fg = "base04", bold = true },
+    MuxSpaceCur = { fg = "base07", bold = true },
+    MuxTitle = { fg = "base05" },
+    MuxMeta = { fg = "base04" },
     MuxBlocked = { fg = "base0A" },
+    MuxWorking = { fg = "base0C" },
     MuxDone = { fg = "base0B" },
+    MuxIdle = { fg = "base04" },
     MuxNav = { fg = "base00", bg = "base0A", bold = true },
+    MuxRule = { fg = "base03" },
   }
   local function highlights()
     local mini = rawget(_G, "MiniBase16")
@@ -347,7 +365,7 @@ if vim.g.mux then
     vim.cmd("startinsert")
   end
 
-  -- lazygit for 28 columns: the side panels stacked over the diff, nothing
+  -- lazygit for M.W columns: the side panels stacked over the diff, nothing
   -- that only fits a wide screen (command log, tips, footer, panel numbers).
   -- ecomono: the user's own lazygit config is not read. Upgrade: put it first
   -- in --use-config-file.
@@ -361,56 +379,95 @@ if vim.g.mux then
     "  showPanelJumps: false",
   }
 
-  -- The sidebar: the agents panel and, in a git repository, lazygit under it.
-  -- Like the file tree, the same call opens and closes it, in the current tab
-  -- only: every tab starts without it. Showing or hiding it evens the stack
-  -- out ('equalalways'). Hidden, lazygit keeps running, one per space; quit
-  -- (q), it takes its window with it until the sidebar is shown again.
-  function M.sidebar()
-    local wins = api.nvim_tabpage_list_wins(0)
-    local win = vim.tbl_filter(function(w) return api.nvim_win_get_buf(w) == M.side end, wins)[1]
-    if win then
-      for _, w in ipairs(wins) do
-        if vim.b[api.nvim_win_get_buf(w)].mux_git then api.nvim_win_close(w, false) end
-      end
-      return api.nvim_win_close(win, false)
+  -- The sidebar: the agents panel ("agents"), lazygit in a git repository
+  -- ("git"), or both ("both"), stacked in one column with the agents above.
+  -- Each is a toggle, like the file tree, in the current tab only: every tab
+  -- starts without them. "both" opens whichever is missing, or closes both
+  -- when both are shown (outside a repository: the agents panel alone).
+  -- Showing or hiding a panel evens the stack out ('equalalways'). Hidden,
+  -- lazygit keeps running, one per space; quit (q), it takes its window with
+  -- it until it is shown again.
+  function M.sidebar(which)
+    which = which or "both"
+    local agents, git
+    for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+      local buf = api.nvim_win_get_buf(w)
+      if buf == M.side then agents = w elseif vim.b[buf].mux_git then git = w end
     end
-    -- Both windows keep the column's width; a split does not copy it.
-    local function sidebar_win(cursorline)
-      for name, value in pairs({ winfixwidth = true, number = false, relativenumber = false, signcolumn = "no", wrap = false, cursorline = cursorline }) do
-        api.nvim_set_option_value(name, value, { win = 0, scope = "local" })
-      end
-    end
-    vim.cmd("topleft vertical 28 split")
-    api.nvim_win_set_buf(0, M.side)
-    sidebar_win(true)
     local dir = vim.t.mux_dir
-    if dir and vim.fs.root(dir, ".git") then
-      local git = M.git[dir]
-      if git and api.nvim_buf_is_valid(git) then
-        vim.cmd("belowright sbuffer " .. git)
+    local repo = dir ~= nil and vim.fs.root(dir, ".git") ~= nil
+    local show = { agents = agents ~= nil, git = git ~= nil }
+    if which == "both" then
+      local on = not (agents and (git or not repo))
+      show.agents, show.git = on, on
+    else
+      show[which] = not show[which]
+    end
+    if show.git and not repo then
+      show.git = false
+      if which == "git" then vim.notify("mux: not a git repository") end
+    end
+    if git and not show.git then
+      api.nvim_win_close(git, false)
+      git = nil
+    end
+    if agents and not show.agents then
+      api.nvim_win_close(agents, false)
+      agents = nil
+    end
+    -- Both windows keep the column's width; a split does not copy it. The
+    -- winbar is the panel's name on a band.
+    local function sidebar_win(name, hl)
+      for option, value in pairs({
+        winfixwidth = true, number = false, relativenumber = false, signcolumn = "no", wrap = false, cursorline = name == "AGENTS",
+        winbar = " " .. name, winhighlight = hl .. "WinBar:MuxHeader,WinBarNC:MuxHeader,WinSeparator:MuxRule",
+      }) do
+        api.nvim_set_option_value(option, value, { win = 0, scope = "local" })
+      end
+    end
+    local opened
+    if show.agents and not agents then
+      if git and show.git then
+        api.nvim_set_current_win(git)
+        vim.cmd("aboveleft split")
       else
-        vim.cmd("belowright new")
-        git = api.nvim_get_current_buf()
-        M.git[dir] = git
+        vim.cmd("topleft vertical " .. M.W .. " split")
+      end
+      api.nvim_win_set_buf(0, M.side)
+      sidebar_win("AGENTS", "Normal:MuxPanel,")
+      agents, opened = api.nvim_get_current_win(), api.nvim_get_current_win()
+    end
+    if show.git and not git then
+      local where = agents and "belowright" or "topleft vertical " .. M.W
+      if agents then api.nvim_set_current_win(agents) end
+      local buf = M.git[dir]
+      if buf and api.nvim_buf_is_valid(buf) then
+        vim.cmd(where .. " split") -- :sbuffer would read the width as a buffer number
+        api.nvim_win_set_buf(0, buf)
+      else
+        vim.cmd(where .. " new")
+        buf = api.nvim_get_current_buf()
+        M.git[dir] = buf
         local config = fn.tempname() .. ".yml"
         fn.writefile(LAZYGIT, config)
         fn.jobstart({ "lazygit", "--use-config-file", config }, {
           term = true,
           cwd = dir,
           on_exit = vim.schedule_wrap(function()
-            if api.nvim_buf_is_valid(git) then api.nvim_buf_delete(git, { force = true }) end
+            if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
           end),
         })
-        vim.b[git].mux_git = true
-        vim.bo[git].buflisted = false
-        pcall(api.nvim_buf_set_name, git, "lazygit " .. vim.fs.basename(dir))
+        vim.b[buf].mux_git = true
+        vim.bo[buf].buflisted = false
+        pcall(api.nvim_buf_set_name, buf, "lazygit " .. vim.fs.basename(dir))
       end
-      sidebar_win(false)
-      vim.cmd("wincmd p")
-      vim.wo[0][0].winfixheight = true
-      fit()
+      sidebar_win("GIT", "")
+      opened = opened or api.nvim_get_current_win()
     end
+    -- The agents panel over lazygit keeps the height of its list (fit).
+    if agents and show.agents then vim.wo[agents][0].winfixheight = true end
+    fit()
+    if opened then api.nvim_set_current_win(opened) end
     vim.cmd("wincmd =")
     vim.cmd("stopinsert")
   end
@@ -618,7 +675,7 @@ if vim.g.mux then
       end)
     end,
   })
-  -- The sidebar keeps its 28 columns, also after a :vsplit of one of its
+  -- The sidebar keeps its M.W columns, also after a :vsplit of one of its
   -- windows is moved away (nvim-tree opens that way from the window it is
   -- started in): with lazygit under the panel, vim widens their column for it.
   api.nvim_create_autocmd("WinResized", {
@@ -626,7 +683,7 @@ if vim.g.mux then
     callback = function()
       if vim.t.mux_zoom then return end
       for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
-        if api.nvim_win_get_buf(w) == M.side and api.nvim_win_get_width(w) ~= 28 then api.nvim_win_set_width(w, 28) end
+        if is_panel(api.nvim_win_get_buf(w)) and api.nvim_win_get_width(w) ~= M.W then api.nvim_win_set_width(w, M.W) end
       end
     end,
   })
@@ -662,9 +719,8 @@ if vim.g.mux then
   local map = vim.keymap.set
   map("n", "<CR>", function()
     local row = M.rows[fn.line(".")]
-    if not row then return end
-    if row.buf then focus(row.buf) else api.nvim_set_current_tabpage(space_tab(row.dir)) end
-  end, { buffer = M.side, desc = "Go to space or agent" })
+    if row then focus(row.buf) end
+  end, { buffer = M.side, desc = "Go to agent" })
   -- The navigating level (see M.nav). In a list (the panel, the tree) j and k
   -- move in it and leave it only past its last or first line, as from the
   -- panel down to lazygit.
@@ -705,7 +761,9 @@ if vim.g.mux then
   map({ "n", "t" }, "<M-f>", M.zoom, { desc = "Zoom window (toggle)" })
   map("n", "<leader>mf", M.zoom, { desc = "Zoom window (toggle)" })
   map("n", "<leader>mw", M.jump, { desc = "Agent waiting for input" })
-  map("n", "<leader>ms", M.sidebar, { desc = "Agents panel (toggle)" })
+  map("n", "<leader>ma", function() M.sidebar("agents") end, { desc = "Agents panel (toggle)" })
+  map("n", "<leader>mg", function() M.sidebar("git") end, { desc = "Git panel (toggle)" })
+  map("n", "<leader>ms", function() M.sidebar("both") end, { desc = "Agents and git panels (toggle)" })
   map("n", "<leader>mc", function() M.tab() end, { desc = "New tab in this space" })
   for i = 1, 9 do
     map("n", "<leader>m" .. i, function() M.send(i) end, { desc = "Send window to tab " .. i })
