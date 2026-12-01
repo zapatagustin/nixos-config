@@ -63,7 +63,7 @@ assert(Mux.nav == true and press("h"):find("wincmd h") and press("j"):find("winc
 press("<CR>")
 assert(Mux.nav == false and press("h") == "h" and press("<CR>") == "<CR>", "enter did not hand the keys back to vim")
 press("<Esc>")
-assert(Mux.nav == true and Mux.tabline():find(" NAV ", 1, true), "escape did not step back out, or the tabline does not say so")
+assert(Mux.nav == true and Mux.tabline():find("%#MuxNav# NAV ", 1, true), "escape did not step back out, or the tabline does not say so")
 api.nvim_set_current_win(side)
 assert(press("j"):find("wincmd j") and press("k"):find("wincmd k") and press("l"):find("wincmd l"), "j and k past the panel's edges do not leave it")
 api.nvim_set_current_win(stack()[1])
@@ -190,7 +190,9 @@ assert(#api.nvim_list_tabpages() == 3 and vim.t.mux_dir == a and not panel() and
 assert(select(2, sidebar_text():gsub("%d a\n", "")) == 1, "the space is listed more than once: " .. sidebar_text())
 local extra = Mux.agent("extra", { "sleep", "1006" })
 assert(has("   extra    idle") and Mux.tabline():find("%%#TabLineSel# 2 extra "), "tabline: " .. Mux.tabline())
-assert(Mux.tabline():find(" 1 claude + probe + todo.md + claude 2 ", 1, true), "tabline: " .. Mux.tabline())
+-- A tab is named after the window it last had focus in, "+N" for the rest.
+api.nvim_tabpage_set_win(api.nvim_list_tabpages()[1], fn.win_findbuf(probe)[1])
+assert(Mux.tabline():find(" 1 probe +5 ", 1, true), "tabline: " .. Mux.tabline())
 Mux.go(1)
 assert(api.nvim_tabpage_get_number(0) == 1, "tab 1 of the space is not the first tabpage")
 Mux.go(nil, 1)
@@ -406,6 +408,27 @@ assert(fn.readfile(envfile)[1] == "1 yes", "claude job env forces the classic re
 ok("claude-job-env-forces-the-classic-renderer")
 assert(vim.bo[api.nvim_get_current_buf()].scrollback == 100000, "agent terminal scrollback is " .. vim.bo.scrollback)
 ok("agent-terminal-scrollback-is-100000")
+
+-- Tab names are titles, which programs set: untrusted text. A "%" is shown,
+-- not read as a tabline item; control bytes go; wide characters are measured
+-- in cells and a long title ends in "…"; no title is the agent's name.
+Mux.tab()
+local named = Mux.agent("named", { "sleep", "1015" })
+local function label(title) vim.b[named].term_title = title return Mux.label(named, 22) end
+local function shown() return api.nvim_eval_statusline(Mux.tabline(), { use_tabline = true }).str end
+assert(label("") == "named" and label("term://x//1:sleep") == "named" and label("named") == "named", "no title is not the agent's name")
+assert(label("✳ Claude Code") == "Claude Code", "claude's mark is not dropped")
+label("50%d %{x} %#Err#")
+assert(shown():find(" 50%d %{x} %#Err# ", 1, true), "a % in a title is read as a tabline item: " .. shown())
+assert(label("one\ntwo\27[31m\tthree\194\155") == "onetwo[31mthree", "control bytes stay in the label: " .. label("one\ntwo\27[31m\tthree\194\155"))
+assert(label(string.rep("a", 30)) == string.rep("a", 21) .. "…", "a long title is not cut to 22 cells with …")
+local wide = label(string.rep("日", 15))
+assert(wide:sub(-3) == "…" and fn.strdisplaywidth(wide) <= 22 and fn.strdisplaywidth(wide) >= 21, "a wide title is not measured in cells: " .. wide)
+Mux.notes()
+assert(shown():find(" todo.md +1 ", 1, true), "the tab does not name its focused window and count the other: " .. shown())
+Mux.signal(named, "blocked")
+assert(Mux.tabline():find("+1%$MuxBlocked$ ! ", 1, true) and shown():find(" todo.md +1 ! ", 1, true), "a blocked agent does not mark its tab: " .. shown())
+ok("tab-labels-are-titles-escaped-cleaned-and-cut")
 
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")

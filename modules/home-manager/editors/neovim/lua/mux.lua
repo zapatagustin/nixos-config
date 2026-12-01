@@ -103,6 +103,38 @@ if vim.g.mux then
     return (s.state == "done" or s.unseen) and "done" or "idle"
   end
 
+  -- Titles are whatever a program writes to its terminal: no control bytes
+  -- (C0, DEL, C1), so a label is always one line.
+  local function clean(text) return (text:gsub("%c", ""):gsub("\194[\128-\159]", "")) end
+  -- What an agent is doing: the title its program gives its terminal (claude
+  -- starts with "✳ Claude Code", omp with "π > <dir>"), nil until it sets one;
+  -- nvim reports the term:// name it started as until then.
+  local function agent_title(buf)
+    local title = clean((vim.b[buf].term_title or ""):gsub("^✳ ", ""))
+    if title == "" or title:find("^term://") or title == M.st[buf].base then return nil end
+    return title
+  end
+  -- The name of a stack buffer in the tabline and the panel, at most `max`
+  -- display cells: an agent's title (or its name), a file's basename, "shell".
+  function M.label(buf, max)
+    local text
+    if M.st[buf] then
+      text = agent_title(buf) or M.st[buf].name
+    elseif vim.bo[buf].buftype == "terminal" then
+      text = "shell"
+    else
+      text = clean(fn.fnamemodify(api.nvim_buf_get_name(buf), ":t"))
+    end
+    if fn.strdisplaywidth(text) <= max then return text end
+    local out, width = {}, 0
+    for _, char in ipairs(fn.split(text, "\\zs")) do
+      width = width + fn.strdisplaywidth(char)
+      if width > max - 1 then break end
+      out[#out + 1] = char
+    end
+    return table.concat(out) .. "…"
+  end
+
   -- The agents panel gets the lines of its list (one spare), lazygit under it
   -- the rest of the sidebar.
   local function fit()
@@ -160,13 +192,37 @@ if vim.g.mux then
       syntax match MuxIdle /idle$/
       syntax match MuxTitle /^     .*/
       highlight default link MuxSpace Title
-      highlight default link MuxBlocked DiagnosticWarn
-      highlight default link MuxDone DiagnosticOk
       highlight default link MuxWorking DiagnosticInfo
       highlight default link MuxIdle Comment
       highlight default link MuxTitle Comment
     ]])
   end)
+
+  -- The colours, one palette for every Mux* group. stylix's neovim target
+  -- hands the base16 scheme to mini.base16 (MiniBase16.config.palette), which
+  -- init.lua sets up after this file: the groups are defined again at
+  -- VimEnter and on every colorscheme change. Without it (-u NONE) the dither
+  -- scheme of modules/theme/dither.yaml stands in.
+  local DITHER = {
+    base00 = "#16130D", base01 = "#1F1A12", base02 = "#2B2417", base03 = "#4A3F2A",
+    base04 = "#8A7B5E", base05 = "#C7B999", base06 = "#E1D8C5", base07 = "#F2EAD8",
+    base08 = "#8F5B38", base09 = "#B87B3D", base0A = "#D49A38", base0B = "#798879",
+    base0C = "#7FA08C", base0D = "#9A8B66", base0E = "#A97E4F", base0F = "#6B4A2E",
+  }
+  local HL = {
+    MuxBlocked = { fg = "base0A" },
+    MuxDone = { fg = "base0B" },
+    MuxNav = { fg = "base00", bg = "base0A", bold = true },
+  }
+  local function highlights()
+    local mini = rawget(_G, "MiniBase16")
+    M.pal = vim.tbl_extend("force", DITHER, mini and mini.config and mini.config.palette or {})
+    for name, spec in pairs(HL) do
+      api.nvim_set_hl(0, name, { fg = M.pal[spec.fg], bg = spec.bg and M.pal[spec.bg], bold = spec.bold })
+    end
+  end
+  highlights()
+  api.nvim_create_autocmd({ "VimEnter", "ColorScheme" }, { group = group, callback = highlights })
 
   -- Two levels, as in a window manager. While navigating (M.nav) the plain
   -- h j k l move between windows and <CR> enters the focused one; inside a
@@ -424,30 +480,30 @@ if vim.g.mux then
   end
 
   -- The window indicators: the tabs of the current space, numbered as <M-1>..
-  -- <M-9> take them, each named after what it shows, with "!" while an agent
-  -- in it is blocked and "*" while one is done.
+  -- <M-9> take them, each named after the window it last had focus in (an
+  -- agent's title), "+N" for its other windows, with "!" while an agent in it
+  -- is blocked and "*" while one is done. The marks keep the tab's background
+  -- (%$...$ inherits it).
   function M.tabline()
     local parts = {}
     for i, tab in ipairs(space_tabs(vim.t.mux_dir)) do
-      local names, mark = {}, ""
-      for _, win in ipairs(stack_wins(tab)) do
-        local buf = api.nvim_win_get_buf(win)
-        local s = M.st[buf]
-        local status = s and M.status(buf)
+      local wins, mark = stack_wins(tab), ""
+      local src = wins[1]
+      for _, win in ipairs(wins) do
+        local status = M.status(api.nvim_win_get_buf(win))
+        if win == api.nvim_tabpage_get_win(tab) then src = win end
         if status == "blocked" then
-          mark = " !"
+          mark = "%$MuxBlocked$ !"
         elseif status == "done" and mark == "" then
-          mark = " *"
-        end
-        if buf ~= M.dash then
-          local name = s and s.name or vim.bo[buf].buftype == "terminal" and "shell" or fn.fnamemodify(api.nvim_buf_get_name(buf), ":t")
-          if name ~= "" then names[#names + 1] = name end
+          mark = "%$MuxDone$ *"
         end
       end
+      local buf = src and api.nvim_win_get_buf(src)
+      local label = buf and buf ~= M.dash and M.label(buf, 22) or ""
       parts[#parts + 1] = (tab == api.nvim_get_current_tabpage() and "%#TabLineSel#" or "%#TabLine#")
-        .. " " .. i .. " " .. (names[1] and table.concat(names, " + ") or "-") .. mark .. " "
+        .. " " .. i .. " " .. (label == "" and "-" or label:gsub("%%", "%%%%")) .. (#wins > 1 and " +" .. #wins - 1 or "") .. mark .. " "
     end
-    return table.concat(parts) .. "%#TabLineFill#%=" .. (M.nav and "%#TabLineSel# NAV " or "")
+    return table.concat(parts) .. "%#TabLineFill#%=" .. (M.nav and "%#MuxNav# NAV " or "")
   end
   vim.o.tabline = "%!v:lua.Mux.tabline()"
 
