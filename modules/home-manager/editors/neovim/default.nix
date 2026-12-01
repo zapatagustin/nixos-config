@@ -331,6 +331,7 @@ in
     initLua = ''
       ${luaFile "options.lua"}
       ${luaFile "keymaps.lua"}
+      ${luaFile "sessions.lua"}
       ${luaFile "pokemon.lua"}
       ${luaFile "mux.lua"}
     '';

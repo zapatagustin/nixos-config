@@ -461,6 +461,15 @@
         zsh ${./modules/home-manager/shells/zsh/check-dev.zsh} ${./modules/home-manager/shells/zsh/dev.zsh} | tee $out
       '';
 
+      # The dev session list and switcher (editors/neovim/lua/sessions.lua) against
+      # real headless servers, and its socket naming pinned to dev.zsh's.
+      nvimSessions = pkgs.runCommand "nvim-sessions"
+        { nativeBuildInputs = [ pkgs.neovim-unwrapped pkgs.zsh pkgs.git ]; } ''
+        set -o pipefail # tee must not mask the check's exit code
+        nvim --headless -u NONE -l ${./modules/home-manager/editors/neovim/check-sessions.lua} \
+          ${./modules/home-manager/editors/neovim/lua} ${./modules/home-manager/shells/zsh/dev.zsh} 2>&1 | tee $out
+      '';
+
       # The which-key 'langmap' fix in editors/neovim/default.nix overrides two
       # which-key internals; a plugin update can break it. Runs the BUILT nvim config
       # (real which-key, real langmap) in a child nvim fed keys over RPC, no pty.
@@ -542,6 +551,7 @@
         nvim-which-key-langmap = nvimWhichKeyLangmap;
         repo-lint = repoLint;
         dev-launcher = devLauncher;
+        nvim-sessions = nvimSessions;
       };
     };
 }

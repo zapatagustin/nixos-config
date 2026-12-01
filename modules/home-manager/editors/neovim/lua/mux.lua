@@ -657,6 +657,7 @@ if vim.g.mux then
   map("n", "<leader>mn", M.notes, { desc = "Notes" })
   map("n", "<leader>mt", M.shell, { desc = "Shell" })
   map("n", "<leader>md", "<Cmd>detach<CR>", { desc = "Detach (server keeps running)" })
+  map("n", "<leader>ml", function() Sessions.pick() end, { desc = "Switch to another dev session" })
   map("n", "<leader>mk", "<Cmd>Telescope keymaps<CR>", { desc = "Search keymaps" })
   -- The buffers of this space: the files under its directory (agents are unlisted).
   map("n", "<leader>fb", function() require("telescope.builtin").buffers({ cwd = vim.t.mux_dir }) end, { desc = "Buffers of this space" })

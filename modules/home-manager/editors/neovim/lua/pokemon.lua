@@ -26,6 +26,31 @@ vim.api.nvim_create_autocmd("VimEnter", {
       "<space>e   arbol",
       "q          cerrar",
     }
+    -- Plain nvim only (a dev server, lua/mux.lua, keeps this screen for its
+    -- lifetime: a list would go stale): the dev sessions to continue and one
+    -- more to start here, numbered, as one block of equal-width lines
+    -- (lua/sessions.lua). rows[i] is info[first + i].
+    local rows, first, S = {}, #info, _G.Sessions
+    if not vim.g.mux and S then
+      local list, w = S.list(), 0
+      for _, s in ipairs(list) do w = math.max(w, vim.fn.strdisplaywidth(s.name)) end
+      for _, s in ipairs(list) do
+        rows[#rows + 1] = { text = S.text(s, w), act = function() S.attach(s.sock) end }
+      end
+      local here = vim.fn.getcwd()
+      -- The directory as the shell names it (symlinks kept), as `dev` opens it.
+      if vim.env.PWD and vim.uv.fs_realpath(vim.env.PWD) == here then here = vim.env.PWD end
+      rows[#rows + 1] = { text = "nueva sesión aquí", act = function() S.new(here) end }
+      info[#info + 1] = ""
+      info[#info + 1] = "sesiones"
+      first = #info
+      local width = 0
+      for i, r in ipairs(rows) do
+        r.text = (i <= 9 and i .. "  " or "   ") .. r.text
+        width = math.max(width, vim.fn.strdisplaywidth(r.text))
+      end
+      for _, r in ipairs(rows) do info[#info + 1] = r.text .. string.rep(" ", width - vim.fn.strdisplaywidth(r.text)) end
+    end
 
     local win_w = vim.api.nvim_win_get_width(0)
     local win_h = vim.api.nvim_win_get_height(0)
@@ -58,6 +83,17 @@ vim.api.nvim_create_autocmd("VimEnter", {
     -- processless terminal swallows keys in terminal-insert: never allow it
     vim.api.nvim_create_autocmd("TermEnter", { buffer = buf, command = "stopinsert" })
     vim.keymap.set("n", "q", "<cmd>bd!<cr>", { buffer = buf, silent = true })
+    -- A session row: <CR> on it or its number.
+    local at = top + #sprite + 1 + first -- buffer line of rows[i] = at + i
+    for i, r in ipairs(rows) do
+      if i <= 9 then vim.keymap.set("n", tostring(i), r.act, { buffer = buf, nowait = true, desc = r.text }) end
+    end
+    if rows[1] then
+      vim.keymap.set("n", "<CR>", function()
+        local r = rows[vim.api.nvim_win_get_cursor(0)[1] - at]
+        if r then r.act() end
+      end, { buffer = buf, desc = "Session on this line" })
+    end
     vim.schedule(function()
       if vim.api.nvim_buf_is_valid(buf) then
         pcall(vim.api.nvim_win_set_cursor, 0, { 1, 0 })
