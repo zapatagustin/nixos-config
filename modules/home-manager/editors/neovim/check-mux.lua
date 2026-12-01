@@ -724,6 +724,26 @@ lazygit_in(nolg)
 assert(bar_of(nolg) == " GIT", "the next toggle did not start lazygit: " .. tostring(bar_of(nolg)))
 ok("a-lazygit-that-cannot-start-leaves-nothing-and-the-next-toggle-starts-it")
 
+-- The same when its job is refused (no job id) and when the space's directory
+-- is gone from inside a repository, and the user is told why.
+local lg_notes, real_notify, real_jobstart = {}, vim.notify, fn.jobstart
+vim.notify = function(m) lg_notes[#lg_notes + 1] = m end
+local refused = tmp .. "/refused"
+fn.mkdir(refused .. "/.git", "p")
+fn.mkdir(refused .. "/sub", "p")
+for _, case in ipairs({ { refused, "refused" }, { refused .. "/sub", "gone" } }) do
+  Mux.open(case[1])
+  if case[2] == "refused" then fn.jobstart = function() return 0 end else fn.delete(case[1], "d") end
+  lg_notes, wins, bufs, yml = {}, #api.nvim_tabpage_list_wins(0), #api.nvim_list_bufs(), configs()
+  survived, why = pcall(Mux.sidebar, "git")
+  fn.jobstart = real_jobstart
+  assert(survived, case[2] .. ": a lazygit that cannot start broke the sidebar: " .. tostring(why))
+  assert(Mux.git[case[1]] == nil and #api.nvim_tabpage_list_wins(0) == wins and #api.nvim_list_bufs() == bufs and configs() == yml, case[2] .. ": a lazygit that cannot start left something behind")
+  assert(#lg_notes == 1 and lg_notes[1]:find("^mux: lazygit did not start") and (case[2] == "refused" or lg_notes[1]:find("valid directory", 1, true)), case[2] .. ": not told why: " .. vim.inspect(lg_notes))
+end
+vim.notify = real_notify
+ok("a-lazygit-job-refused-or-without-its-directory-says-so-and-leaves-nothing")
+
 -- The current tab is whole down to 30 columns, the NAV band shown, two-digit
 -- numbers and "+N" included (12 tabs), and the line no wider than the screen.
 local dressed = vim.tbl_filter(function(t) return vim.t[t].dressed end, api.nvim_list_tabpages())

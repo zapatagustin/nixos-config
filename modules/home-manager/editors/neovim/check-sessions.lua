@@ -355,14 +355,16 @@ for i, reply in ipairs({ '{ dirs = "x" }', "7", '{ dirs = { 1, {} }, agents = "2
 end
 out = S.call({ sN }, "Mux.init = '/old/init.lua' return 1")
 assert(out[sN] == 1, "old config not set")
+-- One deadline for all: three busy servers cost one wait, not three.
 local real_id, resolved = S.id, {}
 S.id = function(d) resolved[#resolved + 1] = d return real_id(d) end
+S.list_ms = 1000
 local t0 = uv.hrtime()
 list = S.list()
 local elapsed = (uv.hrtime() - t0) / 1e6
-S.id = real_id
+S.list_ms, S.id = 200, real_id
 local texts = vim.tbl_map(function(s) return S.text(s, 0) end, list)
-assert(elapsed < 450, "the list took " .. elapsed .. " ms with three busy servers")
+assert(elapsed < 2000, "the list took " .. elapsed .. " ms with three busy servers and a deadline of 1000")
 assert(has(texts, S.id(D) .. "  busy") and has(texts, "lis  unreachable"), "busy and unreachable rows: " .. vim.inspect(texts))
 for _, d in ipairs(resolved) do
   assert(#d <= 4096 and not (d:match("^/d(%d+)$") and tonumber(d:match("^/d(%d+)$")) > 64), "a directory past the reply's limits was resolved: " .. d:sub(1, 40))
@@ -370,7 +372,7 @@ end
 assert(vim.tbl_contains(resolved, "/d64") and has(texts, "many  0 agents · idle"), "the reply within its limits was not taken: " .. vim.inspect(texts))
 assert(has(texts, "legacy  0 agents · idle") and not has(texts, "legacy  0 agents · idle · old"), "legacy row: " .. vim.inspect(texts))
 assert(has(texts, "foo  0 agents · idle · old config") and has(texts, "proj a  2 agents · 1 blocked") and not has(texts, "blocked · old"), "old config rows: " .. vim.inspect(texts))
-assert(not has(texts, "bad"), "a malformed reply listed: " .. vim.inspect(texts))
+for _, s in ipairs(list) do assert(not s.name:match("^bad%d$"), "a malformed reply listed: " .. vim.inspect(texts)) end
 assert(cmds_of(S.attach, sD)[1] == "connect! " .. fn.fnameescape(sD), "attach to a busy server: " .. vim.inspect(cmds))
 -- A server that refuses the connection is listed but never attached: a
 -- failed :connect would end this nvim.
@@ -409,11 +411,13 @@ ok("start-screen-without-sprite-or-with-a-malformed-session")
 local E = tmp .. "/locked"
 fn.mkdir(E, "p")
 local sE = S.sock(S.id(E))
-local holder = fn.jobstart({ "flock", (sE:gsub("%.sock$", ".lock")), "sleep", "1.5" })
-vim.wait(300)
-t0 = uv.hrtime()
+local lockfile = (sE:gsub("%.sock$", ".lock"))
+-- The holder marks its end while it still holds the lock.
+local holder = fn.jobstart({ "flock", lockfile, "sh", "-c", 'sleep 1; : > "$0"', tmp .. "/released" })
+poll("the lock to be held", function() return vim.system({ "flock", "-n", lockfile, "true" }):wait().code ~= 0 end)
+assert(fn.filereadable(tmp .. "/released") == 0, "the lock was released before the new session tried it")
 assert(cmds_of(S.new, E)[1] == "connect! " .. fn.fnameescape(sE), "new session after the lock: " .. vim.inspect(notes))
-assert((uv.hrtime() - t0) / 1e6 > 900, "the new session did not wait for the lock")
+assert(fn.filereadable(tmp .. "/released") == 1, "the new session did not wait for the lock")
 fn.jobwait({ holder }, 3000)
 ok("a-start-waits-for-the-lock-dev-uses")
 
@@ -461,6 +465,8 @@ assert(out[sR] == G, "dev opened no space: " .. vim.inspect(out))
 S.call({ sR }, "Mux.open = function() error('no space here') end return 1")
 rc, sout, serr = dev_in(G)
 assert(rc ~= 0 and sout == "" and serr:find("no space here", 1, true), "dev with a failing Mux.open: " .. rc .. " " .. sout .. serr)
+notes = {}
+assert(#cmds_of(S.new, G) == 0 and has(notes, "no space for") and has(notes, "no space here"), "new session with a failing Mux.open: " .. vim.inspect(notes))
 ok("dev-against-a-real-server")
 
 -- A start, from either side, prunes the logs and pids of sessions no
@@ -479,6 +485,26 @@ for _, side in ipairs({ "lua", "shell" }) do
   assert(fn.filereadable(live_log) == 1 and fn.filereadable(S.log(S.id(P))) == 1, side .. ": a live session's log was pruned")
 end
 ok("a-start-prunes-logs-of-stopped-sessions")
+
+-- A socket path over 107 characters fails silently: refused before.
+local long = tmp .. "/" .. string.rep("r", 110)
+fn.mkdir(long, "p", 448)
+vim.env.XDG_RUNTIME_DIR, notes = long, {}
+local long_cmds = cmds_of(S.new, C)
+vim.env.XDG_RUNTIME_DIR = rt
+assert(#long_cmds == 0 and has(notes, "socket path too long"), "a socket path over 107 characters: " .. vim.inspect(notes))
+ok("new-session-refuses-a-socket-path-over-107")
+
+-- A session list that fails costs the start screen nothing but its rows.
+local real_list = S.list
+S.list = function() error("list failed") end
+vim.cmd("enew")
+api.nvim_exec_autocmds("VimEnter", {})
+S.list = real_list
+screen = api.nvim_get_current_buf()
+wait("the start screen without a list", function() return row("new session here") ~= nil end)
+assert(row("1  new session here") and not row("proj a"), "start screen with a failing list: " .. vim.inspect(api.nvim_buf_get_lines(screen, 0, -1, false)))
+ok("start-screen-survives-a-failing-list")
 
 -- C1 controls are stripped like C0, by the one helper the panels use too;
 -- the new-session row takes the directory only.

@@ -3,8 +3,8 @@
 # The stub: `--listen S` creates socket file S (a live server), `--server S` answers
 # while S is a socket, and every call is logged to $LOG. Markers next to S change
 # that: S.dead (refused, as a stale socket), S.busy (takes the connection, never
-# answers); in $T: fail-start (dies at once), slow-start (listens after 0.3 s),
-# slower-start (after 5.5 s),
+# answers), S.initbusy (answers all but the Mux.init probe); in $T: fail-start
+# (dies at once), slow-start (listens after 0.3 s), slower-start (after 5.5 s),
 # hang-start (listens, never answers, stays 20 s).
 emulate -L zsh
 
@@ -46,7 +46,8 @@ case "$1" in
         echo "FD $(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/2)" >> "$FDLOG"
         case "$4" in
           1) ;;
-          *Mux.init*) if [ -e "$s.stale" ]; then echo /old/init.lua; else echo "$XDG_CONFIG_HOME/nvim/init.lua"; fi ;;
+          *Mux.init*) [ -e "$s.initbusy" ] && exec sleep 10
+            if [ -e "$s.stale" ]; then echo /old/init.lua; else echo "$XDG_CONFIG_HOME/nvim/init.lua"; fi ;;
           *) printf 'OPEN %s %s\n' "$s" "$4" >> "$LOG" ;;
         esac ;;
     esac ;;
@@ -169,6 +170,11 @@ expect "stale server, answer n: refused, no attach" eval '[ $rc -ne 0 -a -z "$(l
 expect "stale server, answer y: asked, attaches" eval '[ $rc -eq 0 -a "$(lastsock)" = "$s1" ] && grep -q "old config" $T/err'
 run $T/repo2
 expect "other server not stale: no prompt" [ $rc -eq 0 -a -z "$err" -a "$(lastsock)" = "$s2" ]
+# a config probe that is not answered stops dev: no prompt, nothing opened
+: > $s1.initbusy
+: > $LOG; out=$(cd $T/repo1 && print y | dev 2>$T/err); rc=$?; err=$(<$T/err)
+expect "config probe not answered: refused, no prompt, no attach" eval '[ $rc -ne 0 -a -z "$(lastsock)" ] && ! grep -q "^OPEN" $LOG && [[ $err == *"server not answering"* && $err != *"old config"* ]]'
+rm $s1.initbusy
 
 # busy is not dead: a server that takes the connection but does not answer keeps
 # its socket, gets no second server, and the shell is not held past the probe
