@@ -4,7 +4,8 @@
 # while S is a socket, and every call is logged to $LOG. Markers next to S change
 # that: S.dead (refused, as a stale socket), S.busy (takes the connection, never
 # answers); in $T: fail-start (dies at once), slow-start (listens after 0.3 s),
-# hang-start (listens, never answers, stays).
+# slower-start (after 5.5 s),
+# hang-start (listens, never answers, stays 20 s).
 emulate -L zsh
 
 src=${1:-${0:A:h}/dev.zsh}
@@ -25,10 +26,11 @@ case "$1" in
     shift 2
     [ -e "$T/fail-start" ] && { echo boom >&2; exit 1; }
     [ -e "$T/slow-start" ] && sleep 0.3
+    [ -e "$T/slower-start" ] && sleep 5.5
     rm -f "$1.dead" "$1.busy" # a new server, not the one that was there
     zsh -fc 'zmodload zsh/net/socket && zsocket -l -- "$1"' _ "$1"
     echo "LISTEN $1" >> "$LOG"
-    [ -e "$T/hang-start" ] && { : > "$1.busy"; sleep 8; } ;;
+    [ -e "$T/hang-start" ] && { : > "$1.busy"; sleep 20; } ;;
   --server)
     s=$2
     if [ ! -S "$s" ] || [ -e "$s.dead" ]; then
@@ -54,6 +56,7 @@ chmod +x $T/bin/nvim
 export PATH=$T/bin:$PATH
 
 source $src
+zmodload zsh/datetime zsh/zselect
 
 fail=0
 ok() { print -r -- "ok   $1" }
@@ -211,14 +214,31 @@ expect "two starts at once: both attached to it" [ "$(grep -c "^UI $s1\$" $LOG)"
 
 # a server that does not start: its output in the log, said so, nothing left running
 reset; : > $T/fail-start
-run $T/repo1
+t=$EPOCHREALTIME; run $T/repo1; t=$(( EPOCHREALTIME - t ))
 log=$HOME/.local/state/nvim-mux/${${s1:t}[10,21]}.log
 expect "failed start: refused, names the log" eval '[ $rc -ne 0 ] && ! has_sock && [[ $err == *"server did not start, see $log"* ]]'
+expect "failed start: said as soon as the server has exited" eval '(( t < 3 ))'
 expect "failed start: the server's output is in the log" grep -qx boom $log
+reset; : > $T/slower-start
+run $T/repo1
+expect "slow start (5.5 s): waited for, attached" eval '[ $rc -eq 0 ] && has_sock'
 reset; : > $T/hang-start
 run $T/repo1
 pid=$(<${log%.log}.pid)
 expect "start that never answers: refused, its process stopped" eval '[ $rc -ne 0 ] && [[ $err == *"server did not start"* ]] && gone $pid'
+
+# a start interrupted (Ctrl-C) in an interactive shell leaves no lock in it:
+# the next start, from anywhere, takes the lock at once
+reset; : > $T/hang-start; : > $LOG; mkfifo $T/in
+setsid zsh -fi <$T/in >$T/iout 2>&1 & ish=$!
+exec {w}>$T/in
+print -ru $w "source ${(q)src}; cd $T/repo1 && dev"
+for i in {1..250}; do grep -q '^LISTEN ' $LOG && break; zselect -t 2; done
+kill -INT -$ish
+lock=${s1%.sock}.lock held=1
+for i in {1..100}; do flock -n $lock true && { held=0; break }; zselect -t 2; done
+expect "interrupted start: the lock is free at once, the shell still runs" eval '[ $held -eq 0 ] && kill -0 $ish'
+exec {w}>&-; wait $ish; rm -f $T/in
 
 # path length
 reset

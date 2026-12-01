@@ -19,12 +19,13 @@ do
 
   -- Socket naming, as _dev_dir, _dev_sock and _dev_project_id in dev.zsh do it
   -- (check-sessions.lua runs both on the same paths). No fallback to /tmp:
-  -- nil and why when $XDG_RUNTIME_DIR is unset or not a directory of this user.
+  -- nil and why when $XDG_RUNTIME_DIR is unset, not a directory of this user,
+  -- or writable by its group or the world (0o22 = 18).
   function S.dir()
     local rt = vim.env.XDG_RUNTIME_DIR
     local st = rt and rt ~= "" and uv.fs_stat(rt)
-    if st and st.type == "directory" and st.uid == uv.getuid() then return rt end
-    return nil, "XDG_RUNTIME_DIR ('" .. (rt or "") .. "') is unset or not a directory of yours"
+    if st and st.type == "directory" and st.uid == uv.getuid() and bit.band(st.mode, 18) == 0 then return rt end
+    return nil, "XDG_RUNTIME_DIR ('" .. (rt or "") .. "') is unset, not a directory of yours, or writable by others"
   end
   -- `id`: 12 hex for a project, n.NAME for `dev -n NAME`.
   function S.sock(id)
@@ -62,9 +63,10 @@ do
   ]]
   -- Whether a process listens on socket path `sock`, as _dev_listening: a
   -- line of /proc/net/unix with the listening flag, type stream, unconnected.
+  -- Unreadable, it may: never call a socket stale without proof.
   local function listening(sock)
     local f = io.open("/proc/net/unix")
-    if not f then return false end
+    if not f then return true end
     for line in f:lines() do
       local flags, kind, st, path = line:match("^%x+: %x+ %x+ (%x+) (%x+) (%x+) %d+ (.*)$")
       if path == sock and flags == "00010000" and kind == "0001" and st == "01" then
@@ -81,7 +83,9 @@ do
   -- once and waits up to `ms` in all for them. Returns { [sock] = value } of
   -- those that answered, { [sock] = error } of those whose code failed, and
   -- the state of each, as _dev_state in dev.zsh: "alive" (answered), "busy"
-  -- (took the connection, no answer in time), "dead" (nothing there, not a
+  -- (took the connection, no answer in time), "unreachable" (no connection,
+  -- while something may still listen there: never removed, and :connect to
+  -- it would end this nvim), "dead" (nothing there, not a
   -- socket, or the connection refused and nobody listening: a stale socket), "foreign" (another
   -- user's: never connected to, its reply would reach this nvim's API).
   function S.call(socks, code, args, ms)
@@ -109,7 +113,7 @@ do
           -- full (busy, probed often) refuses too: it still listens. Any other
           -- failure is no proof that nothing runs there.
           local refused = tostring(ch):find("connection refused", 1, true)
-          state[sock] = refused and not listening(sock) and "dead" or "busy"
+          state[sock] = refused and not listening(sock) and "dead" or "unreachable"
         end
       end
     end
@@ -151,6 +155,9 @@ do
   ]]
 
   local function count(v) return type(v) == "number" and v >= 0 and v == math.floor(v) and v or nil end
+  -- What is taken from a reply before hashing or resolving it: its first
+  -- MAX_DIRS directories, none longer than PATH_MAX.
+  local MAX_DIRS, PATH_MAX = 64, 4096
   -- The row of the server at `sock` in `state`, from its INFO reply `r`;
   -- nil when it is not a session to show. The reply comes from another
   -- process: a field of the wrong type drops the row.
@@ -158,8 +165,8 @@ do
     local file = vim.fs.basename(sock)
     local id = file == "nvim-mux.sock" and "legacy" or file:match("^nvim%-mux%-(.+)%.sock$")
     local s = { sock = sock, id = id, name = id:match("^n%.(.+)$") or id }
-    if state == "busy" then
-      s.busy = true
+    if state == "busy" or state == "unreachable" then
+      s[state] = true
       return s
     end
     if state ~= "alive" or type(r) ~= "table" or type(r.dirs) ~= "table" then return end
@@ -168,8 +175,9 @@ do
       if not s[k] then return end
     end
     local dirs = {}
-    for _, dir in ipairs(r.dirs) do
-      if type(dir) == "string" then dirs[#dirs + 1] = dir end
+    for i = 1, MAX_DIRS do
+      local dir = r.dirs[i]
+      if type(dir) == "string" and #dir <= PATH_MAX then dirs[#dirs + 1] = dir end
     end
     for _, dir in ipairs(dirs) do
       if S.id(dir) == id then
@@ -186,8 +194,10 @@ do
   -- The sessions, by name: { sock, id, dir, name, agents, blocked, working,
   -- done, stale, busy, current }. `name` is the project's (the basename of
   -- its root), the one given with `dev -n`, or `legacy` for the server of
-  -- the fixed name `dev` used before (nvim-mux.sock). A busy session has
-  -- only sock, id and name. All of them take at most 200 ms in all.
+  -- the fixed name `dev` used before (nvim-mux.sock). A busy or unreachable
+  -- session has only sock, id, name and that flag. All of them take at most
+  -- S.list_ms in all.
+  S.list_ms = 200
   function S.list()
     local dir = S.dir()
     if not dir then return {} end
@@ -199,7 +209,7 @@ do
         end
       end
     end)
-    local info, _, state = S.call(vim.tbl_filter(function(s) return s ~= here end, socks), INFO)
+    local info, _, state = S.call(vim.tbl_filter(function(s) return s ~= here end, socks), INFO, nil, S.list_ms)
     -- This server is not called: it would have to answer while it waits.
     if vim.g.mux and vim.tbl_contains(socks, here) then info[here], state[here] = loadstring(INFO)(), "alive" end
     local list = {}
@@ -220,7 +230,8 @@ do
   function S.text(s, w)
     local name = Style.clean(s.name)
     name = name .. string.rep(" ", (w or 0) - fn.strdisplaywidth(name)) .. "  "
-    if s.busy then return name .. "busy" end
+    local down = s.busy and "busy" or s.unreachable and "unreachable"
+    if down then return name .. down end
     local n = s.agents
     local parts = { n == 1 and "1 agent" or n .. " agents" }
     -- The status words of the agents panel (lua/mux.lua).
@@ -242,7 +253,7 @@ do
 
   -- Moves this terminal to the session at `sock`. A failed :connect ends this
   -- nvim with no message, so only to a server that takes the connection (a
-  -- busy one answers later). :connect! also stops the server left behind, the
+  -- busy one answers later), never to an unreachable one. :connect! also stops the server left behind, the
   -- one of a plain nvim; a dev server keeps running with its agents (plain
   -- :connect). `checked`: its config was already accepted.
   function S.attach(sock, checked)
@@ -258,6 +269,7 @@ do
     local out, _, state = S.call({ sock }, "return Mux and Mux.init", nil, 1000)
     if state[sock] == "foreign" then return vim.notify("sessions: " .. sock .. " belongs to another user, not touched", warn) end
     if state[sock] == "dead" then return vim.notify("sessions: " .. sock .. " does not answer", warn) end
+    if state[sock] == "unreachable" then return vim.notify("sessions: " .. sock .. " is not accepting connections, try again", warn) end
     if state[sock] == "alive" and not checked and not config_ok(sock, out[sock]) then return end
     vim.cmd((vim.g.mux and "connect " or "connect! ") .. fn.fnameescape(sock))
   end
@@ -284,10 +296,22 @@ do
     if state == "alive" then return end
     if state == "foreign" then return sock .. " belongs to another user, not touched" end
     if state == "busy" then return "server busy, try again (" .. sock .. ")" end
+    if state == "unreachable" then return "server not accepting connections, try again (" .. sock .. ")" end
     os.remove(sock)
     local log = S.log(id)
-    fn.mkdir(vim.fs.dirname(log), "p")
-    local out = uv.fs_open(log, "w", 420)
+    local logs = vim.fs.dirname(log)
+    -- Logs name directories and carry what agents print: this user's only.
+    fn.mkdir(logs, "p", 448)
+    -- The logs and pids of sessions no longer running (nothing listens on
+    -- their socket) go, as in _dev_start.
+    pcall(function()
+      for file in vim.fs.dir(logs) do
+        local other = file:match("^(.+)%.log$") or file:match("^(.+)%.pid$")
+        if other and not listening(vim.fs.dirname(sock) .. "/nvim-mux-" .. other .. ".sock") then os.remove(logs .. "/" .. file) end
+      end
+    end)
+    os.remove(log)
+    local out = uv.fs_open(log, "w", 384)
     -- Its own session, output to the log: it outlives this nvim.
     local handle, pid, exited
     handle, pid = uv.spawn("nvim", {
@@ -301,8 +325,11 @@ do
     if out then uv.fs_close(out) end
     if not handle then return "could not start nvim: " .. tostring(pid) end
     handle:unref()
-    local deadline = uv.hrtime() + 5e9
+    -- Up to 15 s while it runs (a first start after a rebuild is slow), not
+    -- a moment longer once it has exited.
+    local deadline = uv.hrtime() + 15e9
     while S.state(sock, 20) ~= "alive" do
+      if exited then return "server did not start, see " .. log end
       if uv.hrtime() > deadline then
         if not exited then uv.kill(pid, "sigkill") end
         return "server did not start, see " .. log

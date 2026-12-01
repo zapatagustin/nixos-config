@@ -724,5 +724,22 @@ lazygit_in(nolg)
 assert(bar_of(nolg) == " GIT", "the next toggle did not start lazygit: " .. tostring(bar_of(nolg)))
 ok("a-lazygit-that-cannot-start-leaves-nothing-and-the-next-toggle-starts-it")
 
+-- The current tab is whole down to 30 columns, the NAV band shown, two-digit
+-- numbers and "+N" included (12 tabs), and the line no wider than the screen.
+local dressed = vim.tbl_filter(function(t) return vim.t[t].dressed end, api.nvim_list_tabpages())
+assert(#dressed == 12, "the tabs of the tabline check are gone: " .. #dressed)
+Mux.nav = true
+for _, cols in ipairs({ 30, 34 }) do
+  vim.o.columns = cols
+  for _, at in ipairs({ 1, 7, 12 }) do
+    api.nvim_set_current_tabpage(dressed[at])
+    local width = drawn()
+    local seen = api.nvim_eval_statusline(Mux.tabline(), { use_tabline = true, maxwidth = cols }).str
+    assert(width <= cols and seen:find(" " .. at .. " Refactor th[^│<>]*… %+1 ! "), "tab " .. at .. " of 12 on " .. cols .. " columns is not whole, or the line is wider: " .. width .. " " .. seen)
+  end
+end
+Mux.nav, vim.o.columns = false, saved_columns
+ok("the-current-tab-is-whole-down-to-30-columns")
+
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")

@@ -622,7 +622,9 @@ if vim.g.mux then
   -- (%$...$ inherits it).
   -- The tabline does not scroll and nvim cuts a line that is too long at its
   -- start, so the line is fitted here, from what each tab really draws, and
-  -- the current tab is always whole. The labels share the room equally, 12
+  -- the current tab is whole from 30 columns on (its 12-cell label, number,
+  -- "+N" and mark for up to 99 tabs and windows, "<", ">" and the NAV band;
+  -- narrower, nvim cuts it). The labels share the room equally, 12
   -- to 48 cells; short of room the current tab keeps 12 and the others
   -- shrink to 4, then show their number alone; still short, only the tabs
   -- around the current one are drawn, "<" and ">" standing for the rest.

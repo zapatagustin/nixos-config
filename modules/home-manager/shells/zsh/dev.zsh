@@ -4,13 +4,16 @@
 # The rules shared with lua/sessions.lua (socket location, naming, ownership, busy
 # vs dead, the start lock, the log) are pinned together by check-sessions.lua.
 
-# The directory every socket lives in: $XDG_RUNTIME_DIR, a directory of this user.
-# No fallback to /tmp: socket names are predictable, so another user could bind
-# one there first and receive this terminal.
+# The directory every socket lives in: $XDG_RUNTIME_DIR, a directory of this user
+# that nobody else may write to. No fallback to /tmp: socket names are predictable,
+# so another user could bind one there first and receive this terminal.
 _dev_dir() {
-  local rt=$XDG_RUNTIME_DIR
-  if [[ -z "$rt" || ! -d "$rt" || ! -O "$rt" ]]; then
-    print -r -- "dev: XDG_RUNTIME_DIR ('$rt') is unset or not a directory of yours" >&2
+  local rt=$XDG_RUNTIME_DIR mode
+  zmodload -F zsh/stat b:zstat
+  # 18 = 0o22, group or world writable (a base# literal would change how zsh
+  # prints later integers, fd numbers included).
+  if [[ -z "$rt" || ! -d "$rt" || ! -O "$rt" ]] || ! zstat -A mode +mode -- "$rt" 2>/dev/null || (( mode[1] & 18 )); then
+    print -r -- "dev: XDG_RUNTIME_DIR ('$rt') is unset, not a directory of yours, or writable by others" >&2
     return 1
   fi
   print -r -- "$rt"
@@ -59,27 +62,35 @@ _dev_call() {
 
 # Whether a process listens on socket path $1: a line of /proc/net/unix with the
 # listening flag (__SO_ACCEPTCON), type stream, state unconnected and that path.
+# Unreadable, it may: never call a socket stale without proof. _dev_net_unix
+# stands in for the table in check-sessions.lua.
 _dev_listening() {
-  local l
-  for l in "${(@f)$(</proc/net/unix)}"; do
+  local l table
+  table=$(<${_dev_net_unix:-/proc/net/unix}) 2>/dev/null || return 0
+  for l in "${(@f)table}"; do
     [[ "$l" == *' 00010000 0001 01 '<->" $1" ]] && return 0
   done
   return 1
 }
 
 # What is at SOCK: alive (it answers), busy (it takes the connection but does not
-# answer in time: agents may run there, never remove it), dead (nothing, not a
-# socket, or the connection refused and nobody listening: a stale file), foreign
-# (another user's: never touched). S.state in lua/sessions.lua.
+# answer in time: agents may run there, never remove it), unreachable (the
+# connection failed while something may still listen there: never removed, never
+# attached), dead (nothing, not a socket, or the connection refused and nobody
+# listening: a stale file), foreign (another user's: never touched). S.state in
+# lua/sessions.lua.
 _dev_state() {
   [[ -e "$1" ]] || { print dead; return }
   [[ -O "$1" ]] || { print foreign; return }
   [[ -S "$1" ]] || { print dead; return }
-  local out
-  out=$(_dev_rpc "$1" 1) && { print alive; return }
+  local out rc
+  out=$(_dev_rpc "$1" 1)
+  rc=$?
+  (( rc == 0 )) && { print alive; return }
+  (( rc == 124 )) && { print busy; return }
   # The client's own words for a refused connection (libuv's, not localized). A
   # server whose backlog is full (busy, probed often) refuses too: it still listens.
-  if [[ "$out" == *'connection refused'* ]] && ! _dev_listening "$1"; then print dead; else print busy; fi
+  if [[ "$out" == *'connection refused'* ]] && ! _dev_listening "$1"; then print dead; else print unreachable; fi
 }
 
 # Default id: first 12 hex of sha256 of the real path of the project root: the
@@ -100,34 +111,50 @@ _dev_project_id() {
 # start at a time per socket (flock on <socket without .sock>.lock, shared with
 # S.new): two `dev` at once would both find nothing, and the second would unlink
 # the first's socket. The lock fd is kept from the server: it would hold
-# the lock for its lifetime.
-_dev_start() {
+# the lock for its lifetime. A subshell, so the lock goes with it on every exit,
+# Ctrl-C included: the interactive shell never holds it.
+_dev_start() (
   local sock=$1 id=$2 fd rc=0
   exec {fd}>>"${sock%.sock}.lock" || return 1
   if ! flock -w 10 $fd; then
-    exec {fd}>&-
     print -r -- "dev: another start of $sock is under way, try again" >&2
     return 1
   fi
   case $(_dev_state "$sock") in
     foreign) print -r -- "dev: $sock belongs to another user, not touched" >&2; rc=1 ;;
     busy) print -r -- "dev: server busy, try again ($sock)" >&2; rc=1 ;;
+    unreachable) print -r -- "dev: server not accepting connections, try again ($sock)" >&2; rc=1 ;;
     dead)
-      local log pidf
+      local log pidf f
       log=$(_dev_log "$id")
       pidf=${log%.log}.pid
-      mkdir -p -- "${log:h}"
-      rm -f -- "$sock"
+      # Logs name directories and carry what agents print: this user's only.
+      mkdir -p -m 700 -- "${log:h}"
+      # The logs and pids of sessions no longer running (nothing listens on
+      # their socket) go.
+      for f in "${log:h}"/*.(log|pid)(N); do
+        _dev_listening "${sock:h}/nvim-mux-${f:t:r}.sock" || rm -f -- "$f"
+      done
+      rm -f -- "$sock" "$pidf"
+      : >"$log" && chmod 600 -- "$log"
       # Its own session: it must outlive this terminal. sh notes its pid (exec
       # keeps it) so a server that never answers can be stopped.
       setsid -f sh -c 'echo $$ >"$0"; exec nvim --headless --listen "$1" --cmd "let g:mux = 1"' \
-        "$pidf" "$sock" >"$log" 2>&1 </dev/null {fd}>&-
+        "$pidf" "$sock" >>"$log" 2>&1 </dev/null {fd}>&-
       zmodload zsh/datetime zsh/zselect
-      local end=$(( EPOCHREALTIME + 5 )) pid
+      # Up to 15 s while it runs (a first start after a rebuild is slow), not
+      # a moment longer once it has exited.
+      local end=$(( EPOCHREALTIME + 15 )) pid=
       until [[ "$(_dev_state "$sock")" == alive ]]; do
+        [[ -n "$pid" ]] || pid=$(<"$pidf") 2>/dev/null
+        # Gone, or a zombie nobody has reaped yet.
+        if [[ -n "$pid" ]] && [[ ! -e /proc/$pid || "$(</proc/$pid/stat)" == *") Z "* ]] 2>/dev/null; then
+          print -r -- "dev: server did not start, see $log" >&2
+          rc=1
+          break
+        fi
         if (( EPOCHREALTIME > end )); then
           # Only the process that sh became, never a pid reused since.
-          pid=$(<"$pidf") 2>/dev/null
           [[ -n "$pid" && "$(tr '\0' ' ' </proc/$pid/cmdline 2>/dev/null)" == *" --listen $sock "* ]] && kill -KILL $pid
           print -r -- "dev: server did not start, see $log" >&2
           rc=1
@@ -137,9 +164,8 @@ _dev_start() {
         zselect -t 2
       done ;;
   esac
-  exec {fd}>&-
   return rc
-}
+)
 
 # `dev [-n NAME] [SPEC]`: opens the space of the current directory in the long-lived
 # headless nvim of its project (git root, else $PWD) and attaches to it. -n NAME
@@ -190,7 +216,7 @@ dev() {
 
   # Servers started before one-per-project keep the fixed name and their agents.
   local legacy="$rt/nvim-mux.sock"
-  if [[ -e "$legacy" && "$(_dev_state "$legacy")" == (alive|busy) ]]; then
+  if [[ -e "$legacy" && "$(_dev_state "$legacy")" == (alive|busy|unreachable) ]]; then
     echo "dev: old server $legacy still runs (agents may be live). Attach: nvim --server $legacy --remote-ui   Close, stops its agents: nvim --server $legacy --remote-send ':qa!<CR>'" >&2
   fi
 

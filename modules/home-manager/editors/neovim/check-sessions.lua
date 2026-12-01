@@ -21,7 +21,7 @@ vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
 -- The config every server here loads (Mux.init), the one `dev` and the
 -- session list compare it with, and where server logs go.
 vim.env.XDG_CONFIG_HOME, vim.env.XDG_STATE_HOME = tmp .. "/cfg", tmp .. "/state"
-fn.mkdir(tmp .. "/run", "p")
+fn.mkdir(tmp .. "/run", "p", 448)
 fn.mkdir(tmp .. "/bin", "p")
 fn.mkdir(tmp .. "/cfg/nvim", "p")
 fn.writefile({}, tmp .. "/cfg/nvim/init.lua")
@@ -29,10 +29,12 @@ local sh = fn.exepath("sh")
 -- `nvim` for the servers, Sessions.new's and dev's among them: this nvim with
 -- no user config and the multiplexer (with the palette it takes its colours
 -- from) loaded after `--cmd 'let g:mux = 1'`. FAIL_START: a server that dies at
--- once; HANG_START: one that never answers (its pid in hang.pid).
+-- once; HANG_START: one that never answers (its pid in hang.pid); SLOW_START:
+-- one that listens after 5.5 s.
 fn.writefile({
   "#!" .. sh,
   '[ -n "$FAIL_START" ] && { echo boom >&2; exit 1; }',
+  '[ -n "$SLOW_START" ] && sleep 5.5',
   ('[ -n "$HANG_START" ] && { echo $$ > %s/hang.pid; exec sleep 30; }'):format(tmp),
   ("exec '%s' -u NONE \"$@\" --cmd 'luafile %s/style.lua' --cmd 'luafile %s/mux.lua'"):format(vim.v.progpath, lua, lua),
 }, tmp .. "/bin/nvim")
@@ -91,9 +93,14 @@ for _, state in ipairs({ tmp .. "/state", "" }) do
   assert(zlog == S.log("abc"), "log: shell " .. zlog .. ", lua " .. S.log("abc"))
 end
 vim.env.XDG_STATE_HOME = tmp .. "/state"
--- No runtime dir of this user: both refuse, none falls back to /tmp.
+-- No runtime dir of this user, or one others may write to: both refuse,
+-- none falls back to /tmp.
 local rt = vim.env.XDG_RUNTIME_DIR
-for _, bad in ipairs({ "", tmp .. "/nodir", fn.fnamemodify(vim.v.progpath, ":h"), false }) do
+fn.mkdir(tmp .. "/loose-g", "p")
+fn.mkdir(tmp .. "/loose-o", "p")
+fn.setfperm(tmp .. "/loose-g", "rwxrwx---")
+fn.setfperm(tmp .. "/loose-o", "rwx---rwx")
+for _, bad in ipairs({ "", tmp .. "/nodir", fn.fnamemodify(vim.v.progpath, ":h"), tmp .. "/loose-g", tmp .. "/loose-o", false }) do
   vim.env.XDG_RUNTIME_DIR = bad or nil
   local code, out = zsh("_dev_sock abc")
   assert(code ~= 0 and out == "" and S.sock("abc") == nil and S.dir() == nil, "runtime dir " .. tostring(bad) .. ": shell " .. out .. ", lua " .. tostring(S.sock("abc")))
@@ -239,6 +246,10 @@ vim.cmd = real_cmd
 assert(okk, err)
 out = S.call({ sC }, "return vim.t.mux_dir", nil, 1000)
 assert(out[sC] == C and cmds[1] == "connect! " .. fn.fnameescape(sC), "new session: " .. vim.inspect(out) .. vim.inspect(cmds))
+-- Its log and their directory are this user's only.
+local function mode(p) local st = uv.fs_stat(p) return st and bit.band(st.mode, 511) end
+local logs = tmp .. "/state/nvim-mux"
+assert(mode(logs) == 448 and mode(S.log(S.id(C))) == 384, ("new session: log directory %o, log %o"):format(mode(logs) or 0, mode(S.log(S.id(C))) or 0))
 ok("new-session-row-starts-the-project-server-with-its-space")
 
 -- Inside a session <leader>ml offers the same list.
@@ -287,7 +298,7 @@ for _ = 1, 4 do pcall(fn.sockconnect, "pipe", sL, { rpc = true }) end
 assert(not pcall(fn.sockconnect, "pipe", sL, { rpc = true }), "the listener's backlog is not full")
 fn.writefile({}, tmp .. "/run/nvim-mux-file.sock")
 local cases = {
-  { sA, "alive" }, { sD, "busy" }, { sL, "busy" }, { dead, "dead" }, { tmp .. "/run/nvim-mux-none.sock", "dead" },
+  { sA, "alive" }, { sD, "busy" }, { sL, "unreachable" }, { dead, "dead" }, { tmp .. "/run/nvim-mux-none.sock", "dead" },
   { tmp .. "/run/nvim-mux-file.sock", "dead" }, { vim.v.progpath, "foreign" },
 }
 for _, c in ipairs(cases) do
@@ -296,7 +307,17 @@ for _, c in ipairs(cases) do
   assert(zstate == c[2] and lstate == c[2], c[1] .. ": expected " .. c[2] .. ", shell " .. zstate .. ", lua " .. lstate)
 end
 os.remove(tmp .. "/run/nvim-mux-file.sock")
-ok("lua-and-shell-tell-alive-busy-dead-and-foreign-apart")
+ok("lua-and-shell-tell-alive-busy-unreachable-dead-and-foreign-apart")
+
+-- Without /proc/net/unix nobody can tell a refused socket has no listener:
+-- neither side calls it stale.
+local real_open = io.open
+io.open = function(p, ...) if p == "/proc/net/unix" then return nil, "denied" end return real_open(p, ...) end
+local closed = S.state(dead, 500)
+io.open = real_open
+local _, zclosed = zsh('_dev_net_unix=/nonexistent; _dev_state "$1"', dead)
+assert(closed == "unreachable" and zclosed == "unreachable", "refused without /proc/net/unix: shell " .. zclosed .. ", lua " .. closed)
+ok("without-proc-net-unix-a-refused-socket-is-not-stale")
 
 -- Busy is not dead: neither `dev` nor the new-session row removes a busy
 -- server's socket or starts a second server on it.
@@ -319,8 +340,11 @@ ok("another-users-socket-is-not-touched")
 local sG = tmp .. "/run/nvim-mux.sock"
 server(sG, true)
 local bad = {}
-for i, reply in ipairs({ '{ dirs = "x" }', "7", '{ dirs = { 1, {} }, agents = "2", blocked = 0, working = 0, done = 0 }' }) do
-  bad[i] = S.sock("n.bad" .. i)
+-- n.many: 100 directories, one longer than PATH_MAX; only the first 64,
+-- none of that length, are resolved.
+local many = '(function() local d = {} for i = 1, 100 do d[i] = "/d" .. i end d[2] = "/" .. string.rep("a", 5000) return { dirs = d, agents = 0, blocked = 0, working = 0, done = 0 } end)()'
+for i, reply in ipairs({ '{ dirs = "x" }', "7", '{ dirs = { 1, {} }, agents = "2", blocked = 0, working = 0, done = 0 }', many }) do
+  bad[i] = S.sock(i == 4 and "n.many" or "n.bad" .. i)
   server(bad[i], true)
   out = S.call({ bad[i] }, ([[
     local real = loadstring
@@ -331,16 +355,27 @@ for i, reply in ipairs({ '{ dirs = "x" }', "7", '{ dirs = { 1, {} }, agents = "2
 end
 out = S.call({ sN }, "Mux.init = '/old/init.lua' return 1")
 assert(out[sN] == 1, "old config not set")
+local real_id, resolved = S.id, {}
+S.id = function(d) resolved[#resolved + 1] = d return real_id(d) end
 local t0 = uv.hrtime()
 list = S.list()
 local elapsed = (uv.hrtime() - t0) / 1e6
+S.id = real_id
 local texts = vim.tbl_map(function(s) return S.text(s, 0) end, list)
 assert(elapsed < 450, "the list took " .. elapsed .. " ms with three busy servers")
-assert(has(texts, S.id(D) .. "  busy") and has(texts, "lis  busy"), "busy rows: " .. vim.inspect(texts))
+assert(has(texts, S.id(D) .. "  busy") and has(texts, "lis  unreachable"), "busy and unreachable rows: " .. vim.inspect(texts))
+for _, d in ipairs(resolved) do
+  assert(#d <= 4096 and not (d:match("^/d(%d+)$") and tonumber(d:match("^/d(%d+)$")) > 64), "a directory past the reply's limits was resolved: " .. d:sub(1, 40))
+end
+assert(vim.tbl_contains(resolved, "/d64") and has(texts, "many  0 agents · idle"), "the reply within its limits was not taken: " .. vim.inspect(texts))
 assert(has(texts, "legacy  0 agents · idle") and not has(texts, "legacy  0 agents · idle · old"), "legacy row: " .. vim.inspect(texts))
 assert(has(texts, "foo  0 agents · idle · old config") and has(texts, "proj a  2 agents · 1 blocked") and not has(texts, "blocked · old"), "old config rows: " .. vim.inspect(texts))
 assert(not has(texts, "bad"), "a malformed reply listed: " .. vim.inspect(texts))
 assert(cmds_of(S.attach, sD)[1] == "connect! " .. fn.fnameescape(sD), "attach to a busy server: " .. vim.inspect(cmds))
+-- A server that refuses the connection is listed but never attached: a
+-- failed :connect would end this nvim.
+notes = {}
+assert(#cmds_of(S.attach, sL) == 0 and has(notes, "not accepting connections"), "attach to an unreachable server: " .. vim.inspect(cmds) .. vim.inspect(notes))
 assert(cmds_of(S.attach, sG)[1] == "connect! " .. fn.fnameescape(sG), "attach to the legacy server: " .. vim.inspect(cmds))
 local asked, answer = 0, 2
 local real_confirm = fn.confirm
@@ -350,7 +385,7 @@ answer = 1
 assert(cmds_of(S.attach, sN)[1] == "connect! " .. fn.fnameescape(sN) and asked == 2, "old config, attach: " .. vim.inspect(cmds))
 assert(cmds_of(S.attach, sA)[1] and asked == 2, "asked about a server with the current config")
 fn.confirm = real_confirm
-ok("busy-legacy-and-old-config-rows-malformed-replies-dropped")
+ok("busy-unreachable-legacy-and-old-config-rows-malformed-replies-dropped")
 
 -- The start screen is built with all of that around, and without the sprite
 -- when krabby is missing or fails.
@@ -387,13 +422,23 @@ local F = tmp .. "/fails"
 fn.mkdir(F, "p")
 vim.env.FAIL_START = "1"
 notes = {}
+t0 = uv.hrtime()
 assert(#cmds_of(S.new, F) == 0 and has(notes, "server did not start, see " .. S.log(S.id(F))), "failed start: " .. vim.inspect(notes))
+-- Said as soon as the server has exited, not at the end of the wait.
+assert((uv.hrtime() - t0) / 1e6 < 3000, "a server that died at once was waited for")
 assert(fn.readfile(S.log(S.id(F)))[1] == "boom", "the failed server's output is not in its log")
 vim.env.FAIL_START, vim.env.HANG_START = nil, "1"
 notes = {}
 assert(#cmds_of(S.new, F) == 0 and has(notes, "server did not start"), "hung start: " .. vim.inspect(notes))
 vim.env.HANG_START = nil
 assert(gone(tonumber(fn.readfile(tmp .. "/hang.pid")[1])), "the server that did not start is still running")
+-- One that is slow to start (a first start after a rebuild) is waited for.
+local H = tmp .. "/slow"
+fn.mkdir(H, "p")
+vim.env.SLOW_START = "1"
+notes = {}
+assert(cmds_of(S.new, H)[1] == "connect! " .. fn.fnameescape(S.sock(S.id(H))), "slow start: " .. vim.inspect(notes))
+vim.env.SLOW_START = nil
 ok("a-failed-start-names-its-log-and-leaves-nothing-running")
 
 -- `dev` itself against a real server: the config it compares is the one the
@@ -406,14 +451,34 @@ local function dev_in(dir, input)
   return r.code, r.stdout, r.stderr
 end
 local sR = S.sock(S.id(G))
+-- The shell creates the log directory itself here: as this user's only.
+fn.delete(logs, "rf")
 local rc, sout, serr = dev_in(G)
 assert(rc == 0 and sout == "UI " .. sR .. "\n" and not serr:find("old config", 1, true), "dev in a new project: " .. rc .. " " .. sout .. serr)
+assert(mode(logs) == 448 and mode(S.log(S.id(G))) == 384, ("dev: log directory %o, log %o"):format(mode(logs) or 0, mode(S.log(S.id(G))) or 0))
 out = S.call({ sR }, "return vim.t.mux_dir", nil, 1000)
 assert(out[sR] == G, "dev opened no space: " .. vim.inspect(out))
 S.call({ sR }, "Mux.open = function() error('no space here') end return 1")
 rc, sout, serr = dev_in(G)
 assert(rc ~= 0 and sout == "" and serr:find("no space here", 1, true), "dev with a failing Mux.open: " .. rc .. " " .. sout .. serr)
 ok("dev-against-a-real-server")
+
+-- A start, from either side, prunes the logs and pids of sessions no
+-- longer running and keeps those of live ones.
+local live_log = S.log(S.id(A))
+for _, side in ipairs({ "lua", "shell" }) do
+  local P = tmp .. "/prune-" .. side
+  fn.mkdir(P, "p")
+  for _, f in ipairs({ S.log("n.gone"), S.log("n.gone"):gsub("%.log$", ".pid"), live_log }) do fn.writefile({}, f) end
+  if side == "lua" then
+    assert(cmds_of(S.new, P)[1], "lua start for the prune: " .. vim.inspect(notes))
+  else
+    assert(dev_in(P) == 0, "shell start for the prune")
+  end
+  assert(fn.filereadable(S.log("n.gone")) == 0 and fn.filereadable((S.log("n.gone"):gsub("%.log$", ".pid"))) == 0, side .. ": a stopped session's log or pid was kept")
+  assert(fn.filereadable(live_log) == 1 and fn.filereadable(S.log(S.id(P))) == 1, side .. ": a live session's log was pruned")
+end
+ok("a-start-prunes-logs-of-stopped-sessions")
 
 -- C1 controls are stripped like C0, by the one helper the panels use too;
 -- the new-session row takes the directory only.
