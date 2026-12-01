@@ -77,12 +77,26 @@ vim.api.nvim_create_autocmd("VimEnter", {
     lines[#lines + 1] = ""
     -- Secondary text in base04 (lua/style.lua): ANSI 90 is base03 here, a
     -- line colour, close to invisible on base00.
-    local hex = Style.palette().base04
-    local fg = ("\27[38;2;%d;%d;%dm"):format(tonumber(hex:sub(2, 3), 16), tonumber(hex:sub(4, 5), 16), tonumber(hex:sub(6, 7), 16))
-    for _, l in ipairs(info) do
+    local pal = Style.palette()
+    local function ansi(hex)
+      return ("\27[38;2;%d;%d;%dm"):format(tonumber(hex:sub(2, 3), 16), tonumber(hex:sub(4, 5), 16), tonumber(hex:sub(6, 7), 16))
+    end
+    local fg = ansi(pal.base04)
+    -- The status words of a session row in the colours of the agents panel
+    -- (lua/mux.lua); only after the agent count, so a project named "idle"
+    -- keeps its own colour.
+    local STATUS = { blocked = "base0A", working = "base0C", done = "base0B", idle = "base04" }
+    local function paint(l)
+      return (l:gsub("(agents? · )(.*)", function(head, tail)
+        return head .. tail:gsub("%a+", function(word) return STATUS[word] and ansi(pal[STATUS[word]]) .. word .. fg end)
+      end, 1))
+    end
+    for i, l in ipairs(info) do
       l = fit(l)
-      local ipad = string.rep(" ", math.max(0, math.floor((win_w - vim.fn.strdisplaywidth(l)) / 2)))
-      lines[#lines + 1] = ipad .. fg .. l .. "\27[0m"
+      -- The block's header starts where its rows start, not centred over them.
+      local ref = i == first and #rows > 0 and info[first + 1] and fit(info[first + 1]) or l
+      local ipad = string.rep(" ", math.max(0, math.floor((win_w - vim.fn.strdisplaywidth(ref)) / 2)))
+      lines[#lines + 1] = ipad .. fg .. (i > first and paint(l) or l) .. "\27[0m"
     end
 
     local replaced = vim.api.nvim_get_current_buf()

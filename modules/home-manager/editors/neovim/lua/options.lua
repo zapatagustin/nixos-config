@@ -31,6 +31,8 @@ opt.ttimeoutlen = 300 -- terminal: single Esc pasa al programa, EscEsc rápido s
 -- between windows, no `~` past the end of a buffer. Only glyphs the font
 -- (PxPlus IBM VGA8) has.
 opt.winborder = "single"
+-- lualine shows the mode; "-- INSERT --" under it would repeat it.
+opt.showmode = false
 opt.fillchars = {
   vert = "│", horiz = "─", horizup = "┴", horizdown = "┬",
   vertleft = "┤", vertright = "├", verthoriz = "┼",

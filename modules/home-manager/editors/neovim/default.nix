@@ -111,6 +111,9 @@ in
             defaults = {
               -- sharp corners (house style, lua/style.lua) instead of its round ones
               borderchars = { "─", "│", "─", "│", "┌", "┐", "┘", "└" },
+              -- the prompt on top, results right under it (not at the far end of a tall pane)
+              sorting_strategy = "ascending",
+              layout_config = { prompt_position = "top" },
             },
           })
           pcall(require("telescope").load_extension, "fzf")
@@ -176,7 +179,29 @@ in
               c = { fg = p.base04, bg = p.base01 },
             }
           end
+          -- An agent's window reads `{name} · {title}` (Mux.label, as in the
+          -- tabline and the panel); every other window keeps the filename.
+          local function agent_label(str)
+            local mux = rawget(_G, "Mux")
+            local buf = vim.api.nvim_get_current_buf()
+            local s = mux and mux.st[buf]
+            if not s then return str end
+            local label = mux.label(buf, 60)
+            local text = s.name .. (label ~= s.name and " · " .. label or "")
+            return (text:gsub("%%", "%%%%"))
+          end
+          -- The sidebar panels (lua/mux.lua: filetypes mux and mux-git) get a
+          -- plain rule in MuxRule's colour instead of a statusline.
+          local function rule()
+            return string.rep("─", vim.api.nvim_win_get_width(vim.g.statusline_winid or 0))
+          end
+          local panel = { { rule, padding = 0, color = { fg = p.base03, bg = p.base01 } } }
           require("lualine").setup({
+            sections = { lualine_c = { { "filename", fmt = agent_label } } },
+            inactive_sections = { lualine_c = { { "filename", fmt = agent_label } } },
+            extensions = {
+              { sections = { lualine_c = panel }, inactive_sections = { lualine_c = panel }, filetypes = { "mux", "mux-git" } },
+            },
             options = {
               theme = {
                 normal = mode("base0D"),
@@ -276,6 +301,7 @@ in
         config = ''
           require("nvim-tree").setup({
             renderer = {
+              root_folder_label = ":t", -- the directory's name, not a clipped absolute path
               indent_markers = { enable = true },
               icons = {
                 symlink_arrow = " → ",

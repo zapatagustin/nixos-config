@@ -377,7 +377,7 @@ assert(lg_win and api.nvim_win_get_position(lg_win)[2] == 0 and api.nvim_win_get
 local lg_config = table.concat(fn.readfile(started[3]), "\n")
 local function config_has(text) return lg_config:find(text, 1, true) ~= nil end
 assert(started[1] == g and started[2] == "--use-config-file" and config_has("border: single") and config_has("portraitMode: auto") and config_has("portraitModeAutoMaxWidth: " .. Mux.W) and config_has("expandFocusedSidePanel: true") and config_has("showListFooter: false") and config_has("showGraph: always"), "lazygit did not start in the space with its config: " .. vim.inspect(started) .. "\n" .. lg_config)
-for key, value in pairs({ activeBorderColor = '["#D49A38", bold]', inactiveBorderColor = '["#4A3F2A"]', selectedLineBgColor = '["#2B2417"]', optionsTextColor = '["#9A8B66"]', defaultFgColor = '["#C7B999"]', unstagedChangesColor = '["#8F5B38"]' }) do
+for key, value in pairs({ activeBorderColor = '["#D49A38", bold]', inactiveBorderColor = '["#8A7B5E"]', selectedLineBgColor = '["#2B2417"]', optionsTextColor = '["#9A8B66"]', defaultFgColor = '["#C7B999"]', unstagedChangesColor = '["#8F5B38"]' }) do
   assert(config_has("    " .. key .. ": " .. value), "lazygit's " .. key .. " is not " .. value .. ":\n" .. lg_config)
 end
 assert(select(2, lg_config:gsub("border:", "")) == 1, "lazygit sets a second border style:\n" .. lg_config)
@@ -627,6 +627,12 @@ api.nvim_exec_autocmds("ColorScheme", {})
 assert(bar_of(r2) == " GIT · wt", "worktree winbar: " .. tostring(bar_of(r2)))
 assert(live:find('activeBorderColor: ["#010203", bold]', 1, true), "lazygit did not start with the live palette:\n" .. live)
 ok("git-winbar-names-the-branch-and-lazygit-alone-takes-half-the-screen")
+
+-- Tabs of a space are told apart by a rule between them, none before the first.
+Mux.tab()
+local ruled = Mux.tabline()
+assert(select(2, ruled:gsub("%%#MuxRule#│", "")) == 1 and ruled:find("^%%#TabLine#"), "tabline: no rule between two tabs: " .. ruled)
+ok("tabs-are-separated-by-a-rule")
 
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")

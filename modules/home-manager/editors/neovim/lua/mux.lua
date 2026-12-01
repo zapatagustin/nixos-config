@@ -432,7 +432,7 @@ if vim.g.mux then
       "  showPanelJumps: false",
       "  theme:",
       "    activeBorderColor: " .. color("base0A", true),
-      "    inactiveBorderColor: " .. color("base03"),
+      "    inactiveBorderColor: " .. color("base04"),
       "    selectedLineBgColor: " .. color("base02"),
       "    optionsTextColor: " .. color("base0D"),
       "    defaultFgColor: " .. color("base05"),
@@ -524,6 +524,7 @@ if vim.g.mux then
           end),
         })
         vim.b[buf].mux_git = true
+        vim.bo[buf].filetype = "mux-git" -- lualine's extension (neovim/default.nix) draws its rule
         vim.bo[buf].buflisted = false
         pcall(api.nvim_buf_set_name, buf, "lazygit " .. vim.fs.basename(dir))
       end
@@ -624,7 +625,8 @@ if vim.g.mux then
       end
       local buf = src and api.nvim_win_get_buf(src)
       local label = buf and buf ~= M.dash and M.label(buf, 22) or ""
-      parts[#parts + 1] = (tab == api.nvim_get_current_tabpage() and "%#TabLineSel#" or "%#TabLine#")
+      -- A rule between tabs, so neighbours do not run together.
+      parts[#parts + 1] = (i > 1 and "%#MuxRule#│" or "") .. (tab == api.nvim_get_current_tabpage() and "%#TabLineSel#" or "%#TabLine#")
         .. " " .. i .. " " .. (label == "" and "-" or label:gsub("%%", "%%%%")) .. (#wins > 1 and " +" .. #wins - 1 or "") .. mark .. " "
     end
     return table.concat(parts) .. "%#TabLineFill#%=" .. (M.nav and "%#MuxNav# NAV " or "")
