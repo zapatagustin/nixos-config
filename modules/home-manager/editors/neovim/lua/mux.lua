@@ -538,6 +538,9 @@ if vim.g.mux then
     group = group,
     callback = function(args)
       local win, prev = api.nvim_get_current_win(), fn.bufnr("#")
+      -- No alternate buffer (-1): vim.b[-1] raises, and the error's hit-enter prompt
+      -- held a headless server's loop for 1 s at startup.
+      if prev < 0 then return end
       if not (M.st[prev] or prev == M.side or vim.b[prev].mux_git) or api.nvim_buf_get_name(args.buf) == "" then return end
       for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
         if api.nvim_win_get_buf(w) == prev then return end -- still shown here (a :split of it)
