@@ -1,5 +1,5 @@
--- Neovim as the terminal multiplexer. PROTOTYPE;
--- nothing here runs in an ordinary nvim.
+-- Neovim as the terminal multiplexer. Nothing here runs in an ordinary
+-- nvim.
 --
 -- Active only in the editor that the `dev` shell function starts with
 -- `--cmd "let g:mux = 1"`: a headless server that terminals attach to with

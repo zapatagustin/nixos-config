@@ -44,7 +44,7 @@ map("n", "<leader>aa", "<cmd>ClaudeCodeDiffAccept<cr>", { desc = "Accept diff" }
 
 -- omp (oh-my-pi) has no claudecode.nvim pairing, so this only opens a pane:
 -- same placement as <leader>ac (no --direction, see default.nix); a zellij
--- pane inside zellij, a foot window outside. A command so `nvim -c OmpPane` works.
+-- pane inside zellij, a foot window outside. :OmpPane, mapped to <leader>ao below.
 vim.api.nvim_create_user_command("OmpPane", function()
   -- Under `dev` (lua/mux.lua) omp runs in a :terminal of this tab instead.
   if vim.g.mux then return Mux.agent("omp", "omp") end
