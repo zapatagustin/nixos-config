@@ -1,7 +1,7 @@
 -- Neovim as the terminal multiplexer. PROTOTYPE;
 -- nothing here runs in an ordinary nvim.
 --
--- Active only in the editor that the `vdev` shell function starts with
+-- Active only in the editor that the `dev` shell function starts with
 -- `--cmd "let g:mux = 1"`: a headless server that terminals attach to with
 -- --remote-ui, so the agents keep running after :detach or a closed terminal.
 --
@@ -18,7 +18,7 @@ if vim.g.mux then
   local api, fn = vim.api, vim.fn
   local M = { st = {}, rows = {}, last = {}, git = {} }
   _G.Mux = M
-  -- The config this server loaded. `vdev` compares it with the current one: a
+  -- The config this server loaded. `dev` compares it with the current one: a
   -- server that outlives a rebuild keeps running the old code.
   -- ($MYVIMRC is not set yet while the config is being sourced.)
   M.init = vim.uv.fs_realpath(fn.stdpath("config") .. "/init.lua") or ""
@@ -451,13 +451,13 @@ if vim.g.mux then
   end
   vim.o.tabline = "%!v:lua.Mux.tabline()"
 
-  -- Entry point of `vdev`, through --remote-expr: the space of project `dir`,
+  -- Entry point of `dev`, through --remote-expr: the space of project `dir`,
   -- created if missing, without the agents panel (M.tab). `spec` (letters c o
   -- v, optional) opens claude, omp and the notes right away; without it the
   -- space starts on the start screen.
   function M.open(dir, spec)
     spec = spec or ""
-    if not spec:match("^[vco]*$") then error("vdev: bad SPEC '" .. spec .. "' (letters v c o)") end
+    if not spec:match("^[vco]*$") then error("dev: bad SPEC '" .. spec .. "' (letters v c o)") end
     local tab = space_tab(dir)
     if tab then
       api.nvim_set_current_tabpage(tab)

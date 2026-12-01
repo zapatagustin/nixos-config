@@ -454,6 +454,13 @@
           echo "ok" > $out
         '';
 
+      # The `dev` zsh launcher (shells/zsh/dev.zsh) against a stub nvim: socket
+      # naming per project and NAME, quoting of the directory, legacy notice.
+      devLauncher = pkgs.runCommand "dev-launcher"
+        { nativeBuildInputs = [ pkgs.zsh pkgs.git pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.util-linux ]; } ''
+        zsh ${./modules/home-manager/shells/zsh/check-dev.zsh} ${./modules/home-manager/shells/zsh/dev.zsh} | tee $out
+      '';
+
       # The which-key 'langmap' fix in editors/neovim/default.nix overrides two
       # which-key internals; a plugin update can break it. Runs the BUILT nvim config
       # (real which-key, real langmap) in a child nvim fed keys over RPC, no pty.
@@ -534,6 +541,7 @@
         brightness-exponent-thinkpad = brightnessExponent "thinkpad";
         nvim-which-key-langmap = nvimWhichKeyLangmap;
         repo-lint = repoLint;
+        dev-launcher = devLauncher;
       };
     };
 }

@@ -10,7 +10,7 @@ end
 
 -- Without g:mux the file defines nothing.
 dofile(here .. "/lua/mux.lua")
-assert(Mux == nil, "Mux defined outside vdev")
+assert(Mux == nil, "Mux defined outside dev")
 ok("inert-without-g-mux")
 
 vim.g.mux = 1

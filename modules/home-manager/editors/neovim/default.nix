@@ -41,7 +41,7 @@ in
       prettier
       # startup pokemon sprite (lua/pokemon.lua)
       krabby
-      # git in the sidebar of `vdev` (lua/mux.lua)
+      # git in the sidebar of `dev` (lua/mux.lua)
       lazygit
     ];
 
@@ -293,7 +293,7 @@ in
           require("claudecode").setup({
             terminal_cmd = "claude --dangerously-skip-permissions", -- same as the `cl` alias
             terminal = {
-              -- Mux exists only under `vdev` (lua/mux.lua): claude in its stack.
+              -- Mux exists only under `dev` (lua/mux.lua): claude in its stack.
               provider = Mux and Mux.claude or "external",
               provider_opts = {
                 external_terminal_cmd = function(cmd, env)

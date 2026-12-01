@@ -371,7 +371,7 @@ in
       for _, s in ipairs({
           { mods = mainMod,               script = "switch-monitor.sh",    desc = "Focus desktop %d on this monitor" },
           -- disabled: unused, and ALT + 1..9 is left to the terminal (nvim's
-          -- `vdev` switches tabs with it).
+          -- `dev` switches tabs with it).
           -- { mods = "ALT",                 script = "switch-group.sh",      desc = "Focus desktop %d on all monitors" },
           { mods = mainMod .. " + SHIFT", script = "move-to-group.sh",     desc = "Move window to desktop %d" },
           { mods = "ALT + SHIFT",         script = "move-all-to-group.sh", desc = "Move all windows to desktop %d" },
