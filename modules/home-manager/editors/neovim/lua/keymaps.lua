@@ -18,20 +18,8 @@ map("n", "-", "<cmd>Oil<cr>", { desc = "Oil: parent dir" })
 -- combo in normal and terminal mode (verified in a pty: the keys labelled
 -- H J K L type dvorak d h t n and fire <M-h/j/k/l>), so these are physical
 -- positions. Never map <M-d>/<M-t>/<M-n>: langmap rewrites them before lookup.
--- At the edge of nvim's windows, hand the move to herdr so Alt+hjkl also
--- crosses into the neighbouring herdr pane. Async job: nvim must not block on herdr.
-local herdr_dirs = { h = "left", j = "down", k = "up", l = "right" }
 vim.api.nvim_create_user_command("WinNav", function(o)
-  local before = vim.fn.winnr()
   vim.cmd("wincmd " .. o.fargs[1])
-  if vim.fn.winnr() == before and vim.env.HERDR_ENV then
-    -- The terminal-mode mappings left terminal mode before this ran; the window
-    -- did not change, so go back, or herdr taking the focus would leave the
-    -- buffer in normal mode.
-    if o.fargs[2] == "t" then vim.cmd("startinsert") end
-    vim.fn.jobstart({ vim.env.HERDR_BIN_PATH or "herdr", "pane", "focus",
-      "--direction", herdr_dirs[o.fargs[1]], "--current" }, { detach = true })
-  end
 end, { nargs = "+" })
 map("n", "<M-h>", "<Cmd>WinNav h<CR>", { desc = "Window left" })
 map("n", "<M-j>", "<Cmd>WinNav j<CR>", { desc = "Window down" })
@@ -45,9 +33,8 @@ map("t", "<M-l>", "<C-\\><C-n><Cmd>WinNav l t<CR>", { desc = "Window right (term
 -- Terminal: EscEsc rápido sale a normal mode (single Esc pasa al programa)
 map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
 
--- claudecode.nvim: claude runs in a zellij/herdr pane beside nvim (see default.nix),
--- so there is no focus/swap keymap; Alt+hjkl moves between nvim windows and, at
--- the edge inside herdr, between herdr panes (WinNav above).
+-- claudecode.nvim: claude runs in a zellij pane or foot window beside nvim (see default.nix),
+-- so there is no focus/swap keymap; Alt+hjkl moves between nvim windows (WinNav above).
 map("n", "<leader>ac", "<cmd>ClaudeCode<cr>", { desc = "New Claude pane" })
 map("n", "<leader>ar", "<cmd>ClaudeCode --resume<cr>", { desc = "Resume Claude" })
 map("n", "<leader>am", "<cmd>ClaudeCodeSelectModel<cr>", { desc = "Select Claude model" })
@@ -56,16 +43,14 @@ map("x", "<leader>as", "<cmd>ClaudeCodeSend<cr>", { desc = "Send to Claude" })
 map("n", "<leader>aa", "<cmd>ClaudeCodeDiffAccept<cr>", { desc = "Accept diff" })
 
 -- omp (oh-my-pi) has no claudecode.nvim pairing, so this only opens a pane:
--- same placement as <leader>ac (no --direction, see default.nix); herdr-pane
--- inside herdr, foot outside zellij. A command so herdr-dev can run `nvim -c OmpPane`.
+-- same placement as <leader>ac (no --direction, see default.nix); a zellij
+-- pane inside zellij, a foot window outside. A command so `nvim -c OmpPane` works.
 vim.api.nvim_create_user_command("OmpPane", function()
   -- Under `vdev` (lua/mux.lua) omp runs in a :terminal of this tab instead.
   if vim.g.mux then return Mux.agent("omp", "omp") end
   local cwd = vim.fn.getcwd()
   local argv
-  if vim.env.HERDR_ENV then
-    argv = { "herdr-pane", "--cwd", cwd, "--", "omp" }
-  elseif vim.env.ZELLIJ then
+  if vim.env.ZELLIJ then
     argv = { "zellij", "run", "-n", "omp", "-c", "--cwd", cwd, "--", "omp" }
   else
     argv = { "foot", "--working-directory=" .. cwd, "omp" }

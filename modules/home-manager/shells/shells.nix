@@ -3,7 +3,6 @@
     ./zsh/zsh.nix
     ./starship/starship.nix
     ./zellij/zellij.nix
-    ./herdr/herdr.nix
     # Ships the prebuilt database programs.nix-index below needs: it points
     # programs.nix-index at the with-db package and symlinks the database into
     # $XDG_CACHE_HOME/nix-index/files, which is what was missing. Also provides the

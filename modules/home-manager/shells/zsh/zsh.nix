@@ -87,37 +87,11 @@
       # shell has SHLVL<=1. Sub-shells, `nix develop`/`nix shell` shells and every
       # zellij pane (SHLVL>=2, plus ZELLIJ set) are skipped, as are non-interactive
       # shells and anything with stdout not on a tty.
-      if [[ -o interactive && -t 1 && -z "$ZELLIJ" && -z "$HERDR_ENV" && "''${SHLVL:-1}" -le 1 ]]; then
+      if [[ -o interactive && -t 1 && -z "$ZELLIJ" && "''${SHLVL:-1}" -le 1 ]]; then
         fastfetch
       fi
 
-      # nvim + agents workspace, run from a repo. `dev [vco] [-w branch]` opens a
-      # herdr tab with any mix of neovim (v), Claude Code (c) and omp (o), all
-      # three by default, optionally in a new sibling worktree (see shells/herdr).
-      # From a bare terminal it starts the herdr server when none answers, makes
-      # the tab and attaches. Inside zellij it is a new tab from the zellij layout
-      # `dev` (see shells/zellij/layouts) instead, which ignores the arguments.
-      dev() {
-        if [[ -n "$HERDR_ENV" ]]; then
-          herdr-dev "$@"
-        elif [[ -n "$ZELLIJ" ]]; then
-          zellij action new-tab --layout dev --cwd "$PWD"
-        else
-          # Started the way `herdr` starts its own server, in a session of its
-          # own. Not left to herdr-dev: panes inherit the server's environment,
-          # so it has to be this shell's and not the script's.
-          if ! herdr workspace list >/dev/null 2>&1; then
-            setsid -f herdr server >/dev/null 2>&1 </dev/null
-            repeat 50; do
-              herdr workspace list >/dev/null 2>&1 && break
-              sleep 0.1
-            done
-          fi
-          herdr-dev "$@" >/dev/null && herdr
-        fi
-      }
-
-      # PROTOTYPE, to compare with `dev`: neovim as the multiplexer (see
+      # PROTOTYPE: neovim as the multiplexer (see
       # editors/neovim/lua/mux.lua). `vdev` opens the space of the current
       # directory in one long-lived headless nvim and attaches to it: a sidebar
       # with every space and its agents, and the start screen to launch them
@@ -140,7 +114,7 @@
           return
         fi
         if ! nvim --server "$sock" --remote-expr 1 >/dev/null 2>&1; then
-          # Its own session, like the herdr server: it must outlive this terminal.
+          # Its own session: it must outlive this terminal.
           rm -f "$sock"
           setsid -f nvim --headless --listen "$sock" --cmd 'let g:mux = 1' >/dev/null 2>&1 </dev/null
           repeat 50; do

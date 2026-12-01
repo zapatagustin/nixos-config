@@ -282,7 +282,7 @@ in
         config = ''require("headlines").setup()'';
       }
       # Claude Code Neovim IDE integration. nvim only runs the websocket server;
-      # claude itself lives in a zellij or herdr pane beside nvim (not in :terminal), so Esc,
+      # claude itself lives in a zellij pane or foot window beside nvim (not in :terminal), so Esc,
       # scroll and resize behave like a real terminal. Each :ClaudeCode spawns one
       # more pane wired to THIS nvim via CLAUDE_CODE_SSE_PORT, so several claude
       # sessions per editor work and never cross between tabs/repos.
@@ -302,15 +302,6 @@ in
                   -- (kept equal on purpose). Upgrade: parse shell words with
                   -- vim.fn.shellsplit-style quoting in this one place.
                   local words = vim.split(cmd, " ")
-                  -- Inside herdr: herdr-pane places the pane right of the editor and
-                  -- closes it when claude exits. It sets env on the pane itself, which
-                  -- is how CLAUDE_CODE_SSE_PORT pairs the pane with this nvim.
-                  if vim.env.HERDR_ENV then
-                    local hargv = { "herdr-pane" }
-                    for k, v in pairs(env) do vim.list_extend(hargv, { "--env", k .. "=" .. v }) end
-                    hargv[#hargv + 1] = "--"
-                    return vim.list_extend(hargv, words)
-                  end
                   -- No --direction: an explicit split bypasses the swap layouts in
                   -- layouts/dev.kdl (verified); without it the pane lands in the right
                   -- column / stack. Outside zellij fall back to a foot window instead.

@@ -1,5 +1,5 @@
--- Neovim as the terminal multiplexer. PROTOTYPE, to compare in use with herdr
--- (shells/herdr); nothing here runs in an ordinary nvim.
+-- Neovim as the terminal multiplexer. PROTOTYPE;
+-- nothing here runs in an ordinary nvim.
 --
 -- Active only in the editor that the `vdev` shell function starts with
 -- `--cmd "let g:mux = 1"`: a headless server that terminals attach to with
@@ -93,7 +93,7 @@ if vim.g.mux then
   -- works for any agent: output in the last seconds is "working", and one that
   -- went quiet while you were elsewhere is "done" until you visit it.
   -- ecomono: an agent that animates while idle reads as "working" forever.
-  -- Upgrade: per-agent screen patterns, as herdr's detection manifests do.
+  -- Upgrade: per-agent screen patterns.
   local QUIET = 3000
   function M.status(buf)
     local s = M.st[buf]
@@ -475,9 +475,9 @@ if vim.g.mux then
   end
 
   -- claudecode.nvim terminal provider (see its entry in default.nix): claude in
-  -- the stack of the current space instead of a herdr pane.
-  -- :ClaudeCode always starts one more claude, as it does with the herdr pane
-  -- provider; the calls the plugin makes on its own reuse the one in this tab.
+  -- the stack of the current space instead of an external pane.
+  -- :ClaudeCode always starts one more claude, as the external provider does;
+  -- the calls the plugin makes on its own reuse the one in this tab.
   -- ecomono: selections are broadcast to every claude of this editor, whatever
   -- its space. Upgrade: one editor per project.
   local function claude_buf()
@@ -599,7 +599,7 @@ if vim.g.mux then
 
   -- Every key is <leader> plus letters or an Alt chord, as in the rest of the
   -- config. Alt chords also work while typing into an agent; <M-a> and
-  -- <M-1>..<M-9> match herdr's alt+a and alt+1..9.
+  -- <M-1>..<M-9> are the tab chords.
   local map = vim.keymap.set
   map("n", "<CR>", function()
     local row = M.rows[fn.line(".")]
