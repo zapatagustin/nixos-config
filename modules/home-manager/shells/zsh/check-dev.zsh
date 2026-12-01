@@ -7,7 +7,7 @@ emulate -L zsh
 src=${1:-${0:A:h}/dev.zsh}
 T=$(mktemp -d) && T=${T:A}
 trap 'rm -rf "$T"' EXIT
-export HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/cfg LOG=$T/log
+export FDLOG=$T/fds HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/cfg LOG=$T/log
 mkdir -p $HOME $XDG_RUNTIME_DIR $XDG_CONFIG_HOME/nvim $T/bin
 : > $XDG_CONFIG_HOME/nvim/init.lua
 : > $LOG
@@ -25,6 +25,8 @@ case "$1" in
     case "$3" in
       --remote-ui) echo "UI $s" >> "$LOG" ;;
       --remote-expr)
+        # Where the client's stdin and stderr point (a terminal there costs 1 s).
+        echo "FD $(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/2)" >> "$FDLOG"
         case "$4" in
           1) ;;
           *Mux.init*) if [ -e "$s.stale" ]; then echo /old/init.lua; else echo "$XDG_CONFIG_HOME/nvim/init.lua"; fi ;;
@@ -143,6 +145,13 @@ expect "other server not stale: no prompt" [ $rc -eq 0 -a -z "$err" -a "$(lastso
 reset
 XDG_RUNTIME_DIR=$T/$(printf 'r%.0s' {1..120}) run $T/plain
 expect "socket path over 107 characters refused" [ $rc -ne 0 -a ! -s $LOG ]
+
+# no client has a terminal on stdin or stderr (here: a file stands in for the terminal)
+reset; : > $FDLOG; : > $T/tty
+run $T/plain; run $T/plain
+(cd $T/plain && dev <$T/tty 2>$T/tty >/dev/null)
+fds_clean() { [[ -s $FDLOG ]] && ! grep -qv '^FD /dev/null ' $FDLOG && ! grep -q " $T/tty\$" $FDLOG }
+expect "every client: stdin /dev/null, stderr not the caller's" fds_clean
 
 (( fail )) && { print "check-dev: FAILED"; exit 1 }
 print "check-dev: all ok"

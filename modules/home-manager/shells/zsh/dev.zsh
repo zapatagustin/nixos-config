@@ -8,6 +8,13 @@ _dev_sock() {
   print -r -- "${XDG_RUNTIME_DIR:-/tmp}/nvim-mux-$1.sock"
 }
 
+# One RPC round trip to a server: `_dev_rpc SOCK EXPR`, value and errors on stdout. No stream of the client may be a terminal: with the terminal on stdin or
+# stderr nvim starts its TUI machinery and waits 1 s for a DA1 reply that never
+# arrives (stdout is captured or discarded, so the query never reaches the terminal).
+_dev_rpc() {
+  nvim --server "$1" --remote-expr "$2" </dev/null 2>&1
+}
+
 # Default id: first 12 hex of sha256 of the real path of the project root.
 _dev_project_id() {
   local root
@@ -53,13 +60,14 @@ dev() {
   local rt=${XDG_RUNTIME_DIR:-/tmp}
   # Inside any mux server (the legacy fixed name too): only open the space there.
   if [[ "$NVIM" == "$rt"/nvim-mux*.sock ]]; then
-    nvim --server "$NVIM" --remote-expr "$open" >/dev/null
+    local nerr
+    nerr=$(_dev_rpc "$NVIM" "$open") || { print -r -- "$nerr" >&2; return 1; }
     return
   fi
 
   # Servers started before one-per-project keep the fixed name and their agents.
   local legacy="$rt/nvim-mux.sock"
-  if [[ -e "$legacy" ]] && nvim --server "$legacy" --remote-expr 1 >/dev/null 2>&1; then
+  if [[ -e "$legacy" ]] && _dev_rpc "$legacy" 1 >/dev/null; then
     echo "dev: old server $legacy still runs (agents may be live). Attach: nvim --server $legacy --remote-ui   Close, stops its agents: nvim --server $legacy --remote-send ':qa!<CR>'" >&2
   fi
 
@@ -70,23 +78,26 @@ dev() {
     echo "dev: socket path too long (${#sock} > 107): $sock" >&2
     return 1
   fi
-  if ! nvim --server "$sock" --remote-expr 1 >/dev/null 2>&1; then
+  if ! _dev_rpc "$sock" 1 >/dev/null; then
     # Its own session: it must outlive this terminal.
     rm -f "$sock"
     setsid -f nvim --headless --listen "$sock" --cmd 'let g:mux = 1' >/dev/null 2>&1 </dev/null
-    repeat 50; do
-      nvim --server "$sock" --remote-expr 1 >/dev/null 2>&1 && break
-      sleep 0.1
+    # zselect -t 2: 20 ms without forking a sleep.
+    zmodload zsh/zselect
+    repeat 250; do
+      _dev_rpc "$sock" 1 >/dev/null && break
+      zselect -t 2
     done
   fi
   # A server that outlived a rebuild still runs the config it started with.
   local init="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/init.lua"
-  # </dev/null: with a terminal on stdin the client's output is not only the value.
-  if [[ "$(nvim --server "$sock" --remote-expr 'luaeval("Mux.init")' </dev/null 2>/dev/null)" != "${init:A}" ]]; then
+  if [[ "$(_dev_rpc "$sock" 'luaeval("Mux.init")')" != "${init:A}" ]]; then
     echo "dev: the running server $sock was started before the last rebuild and has the old config." >&2
     echo "     :qa! inside it loads the new one, and stops its agents." >&2
     read -q -u0 "?     Attach to it anyway? [y/N] " || { echo; return 1; }
     echo
   fi
-  nvim --server "$sock" --remote-expr "$open" >/dev/null && nvim --server "$sock" --remote-ui
+  local oerr
+  oerr=$(_dev_rpc "$sock" "$open") || { print -r -- "$oerr" >&2; return 1; }
+  nvim --server "$sock" --remote-ui
 }
