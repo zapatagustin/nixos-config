@@ -458,13 +458,14 @@
       # naming per project and NAME, quoting of the directory, legacy notice.
       devLauncher = pkgs.runCommand "dev-launcher"
         { nativeBuildInputs = [ pkgs.zsh pkgs.git pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.util-linux ]; } ''
+        set -o pipefail # tee must not mask the check's exit code
         zsh ${./modules/home-manager/shells/zsh/check-dev.zsh} ${./modules/home-manager/shells/zsh/dev.zsh} | tee $out
       '';
 
       # The dev session list and switcher (editors/neovim/lua/sessions.lua) against
       # real headless servers, and its socket naming pinned to dev.zsh's.
       nvimSessions = pkgs.runCommand "nvim-sessions"
-        { nativeBuildInputs = [ pkgs.neovim-unwrapped pkgs.zsh pkgs.git ]; } ''
+        { nativeBuildInputs = [ pkgs.neovim-unwrapped pkgs.zsh pkgs.git pkgs.util-linux ]; } ''
         set -o pipefail # tee must not mask the check's exit code
         nvim --headless -u NONE -l ${./modules/home-manager/editors/neovim/check-sessions.lua} \
           ${./modules/home-manager/editors/neovim/lua} ${./modules/home-manager/shells/zsh/dev.zsh} 2>&1 | tee $out

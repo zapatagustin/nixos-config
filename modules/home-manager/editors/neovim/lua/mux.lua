@@ -121,7 +121,7 @@ if vim.g.mux then
 
   -- Titles are whatever a program writes to its terminal: no control bytes
   -- (C0, DEL, C1), so a label is always one line.
-  local function clean(text) return (text:gsub("%c", ""):gsub("\194[\128-\159]", "")) end
+  local clean = Style.clean
   -- What an agent is doing: the title its program gives its terminal (claude
   -- starts with "✳ Claude Code", omp with "π > <dir>"), nil until it sets one;
   -- nvim reports the term:// name it started as until then.

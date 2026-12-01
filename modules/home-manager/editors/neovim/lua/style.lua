@@ -26,6 +26,11 @@ do
     return vim.tbl_extend("force", DITHER, mini and mini.config and mini.config.palette or {})
   end
 
+  -- Text from outside (terminal titles, directory names) without control
+  -- characters, C0 and DEL as well as C1 (U+0080-U+009F in UTF-8): drawn on a
+  -- terminal they would act as escape sequences. lua/mux.lua, lua/sessions.lua.
+  function S.clean(text) return (text:gsub("%c", ""):gsub("\194[\128-\159]", "")) end
+
   -- Overrides of mini.base16 and of the plugins' own defaults. Groups left
   -- out keep theirs (WhichKeyBorder -> FloatBorder, TelescopePromptNormal ->
   -- TelescopeNormal, NvimTreeNormalNC -> NvimTreeNormal, ...).

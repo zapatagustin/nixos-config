@@ -2,15 +2,16 @@
 -- with version + hints below, replacing the stock :intro
 vim.api.nvim_create_autocmd("VimEnter", {
   callback = function()
-    if vim.fn.argc() > 0 or vim.fn.executable("krabby") == 0 then
+    if vim.fn.argc() > 0 then
       return
     end
-    local out = vim.fn.system({ "krabby", "random", "1-3", "--no-mega", "--no-gmax", "--no-regional" })
-    if vim.v.shell_error ~= 0 then
-      return
+    -- Without krabby, or when it fails, the screen has no sprite: the rest
+    -- (the session list among it) stays.
+    local sprite = {}
+    if vim.fn.executable("krabby") == 1 then
+      local out = vim.fn.system({ "krabby", "random", "1-3", "--no-mega", "--no-gmax", "--no-regional" })
+      if vim.v.shell_error == 0 then sprite = vim.split(out:gsub("\n+$", ""), "\n") end
     end
-
-    local sprite = vim.split(out:gsub("\n+$", ""), "\n")
     local sprite_w = 0
     for _, l in ipairs(sprite) do
       local w = vim.fn.strdisplaywidth((l:gsub("\27%[[%d;]*m", "")))
@@ -48,8 +49,11 @@ vim.api.nvim_create_autocmd("VimEnter", {
     -- (lua/sessions.lua). rows[i] is info[first + i].
     local rows, first, S = {}, #info, _G.Sessions
     if not vim.g.mux and S then
-      local list, w = S.list(), 0
-      for _, s in ipairs(list) do w = math.max(w, vim.fn.strdisplaywidth(s.name)) end
+      -- A failure there must not cost the start screen.
+      local ok, list = pcall(S.list)
+      if not ok then list = {} end
+      local w = 0
+      for _, s in ipairs(list) do w = math.max(w, vim.fn.strdisplaywidth(Style.clean(s.name))) end
       for _, s in ipairs(list) do
         rows[#rows + 1] = { text = S.text(s, w), act = function() S.attach(s.sock) end }
       end

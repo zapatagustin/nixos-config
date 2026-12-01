@@ -6,9 +6,10 @@
 -- fails silently); never claude or omp. :connect is not run: vim.cmd is
 -- replaced while attaching, and what it was given is asserted.
 local here = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h")
-local lua = arg[1] or here .. "/lua"
-local devzsh = arg[2] or here .. "/../../shells/zsh/dev.zsh"
 local api, fn, uv = vim.api, vim.fn, vim.uv
+-- Absolute: the check changes directory.
+local lua = (fn.fnamemodify(arg[1] or here .. "/lua", ":p"):gsub("/$", ""))
+local devzsh = fn.fnamemodify(arg[2] or here .. "/../../shells/zsh/dev.zsh", ":p")
 local function ok(name) io.stdout:write("ok " .. name .. "\n") end
 local function wait(what, cond, ms)
   assert(vim.wait(ms or 5000, cond, 20), "timed out: " .. what)
@@ -17,13 +18,24 @@ end
 local tmp = assert(uv.fs_realpath(assert(uv.fs_mkdtemp((vim.env.TMPDIR or "/tmp") .. "/s-XXXXXX"))))
 vim.env.XDG_RUNTIME_DIR = tmp .. "/run"
 vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
+-- The config every server here loads (Mux.init), the one `dev` and the
+-- session list compare it with, and where server logs go.
+vim.env.XDG_CONFIG_HOME, vim.env.XDG_STATE_HOME = tmp .. "/cfg", tmp .. "/state"
 fn.mkdir(tmp .. "/run", "p")
 fn.mkdir(tmp .. "/bin", "p")
+fn.mkdir(tmp .. "/cfg/nvim", "p")
+fn.writefile({}, tmp .. "/cfg/nvim/init.lua")
 local sh = fn.exepath("sh")
--- `nvim` for the servers, Sessions.new's among them: this nvim with no user
--- config and the multiplexer (with the palette it takes its colours from)
--- loaded after `--cmd 'let g:mux = 1'`.
-fn.writefile({ "#!" .. sh, ("exec '%s' -u NONE \"$@\" --cmd 'luafile %s/style.lua' --cmd 'luafile %s/mux.lua'"):format(vim.v.progpath, lua, lua) }, tmp .. "/bin/nvim")
+-- `nvim` for the servers, Sessions.new's and dev's among them: this nvim with
+-- no user config and the multiplexer (with the palette it takes its colours
+-- from) loaded after `--cmd 'let g:mux = 1'`. FAIL_START: a server that dies at
+-- once; HANG_START: one that never answers (its pid in hang.pid).
+fn.writefile({
+  "#!" .. sh,
+  '[ -n "$FAIL_START" ] && { echo boom >&2; exit 1; }',
+  ('[ -n "$HANG_START" ] && { echo $$ > %s/hang.pid; exec sleep 30; }'):format(tmp),
+  ("exec '%s' -u NONE \"$@\" --cmd 'luafile %s/style.lua' --cmd 'luafile %s/mux.lua'"):format(vim.v.progpath, lua, lua),
+}, tmp .. "/bin/nvim")
 fn.writefile({ "#!" .. sh, "echo sprite" }, tmp .. "/bin/krabby")
 fn.setfperm(tmp .. "/bin/nvim", "rwxr-xr-x")
 fn.setfperm(tmp .. "/bin/krabby", "rwxr-xr-x")
@@ -33,20 +45,60 @@ dofile(lua .. "/style.lua")
 dofile(lua .. "/sessions.lua")
 local S = Sessions
 
+-- A function of dev.zsh run in zsh: { code, stdout without its last newline, stderr }.
+local function zsh(script, ...)
+  local r = vim.system({ "zsh", "-f", "-c", 'source "$1" && shift && ' .. script, "_", devzsh, ... }, { text = true }):wait()
+  return r.code, (r.stdout:gsub("\n$", "")), r.stderr
+end
+local function git(...)
+  local r = vim.system({ "git", "-c", "user.name=c", "-c", "user.email=c@c", "-c", "protocol.file.allow=always", ... }, { text = true }):wait()
+  assert(r.code == 0, "git " .. table.concat({ ... }, " ") .. ": " .. r.stderr)
+  return (r.stdout:gsub("\n$", ""))
+end
+
 -- Same socket as the shell for the same directory: a git root, a subdirectory
--- of it, a symlink into it, plain directories with a space and a quote.
+-- of it, a symlink into it, plain directories with a space and a quote, a
+-- worktree, a submodule, a repository nested in another, the inside of .git.
 local A, B, C = tmp .. "/proj a", tmp .. "/it's plain", tmp .. "/new"
-for _, d in ipairs({ A .. "/sub", B, C }) do fn.mkdir(d, "p") end
-fn.system({ "git", "init", "-q", A })
-assert(vim.v.shell_error == 0, "git init failed")
+for _, d in ipairs({ A .. "/sub", B, C, tmp .. "/lib" }) do fn.mkdir(d, "p") end
+git("init", "-q", A)
+git("-C", A, "commit", "-q", "--allow-empty", "-m", "start")
+git("init", "-q", tmp .. "/lib")
+git("-C", tmp .. "/lib", "commit", "-q", "--allow-empty", "-m", "start")
+git("-C", A, "worktree", "add", "-q", tmp .. "/wt")
+git("-C", A, "submodule", "add", "-q", tmp .. "/lib", "mod")
+git("init", "-q", A .. "/sub/inner")
+fn.mkdir(tmp .. "/wt/deep", "p")
+fn.mkdir(A .. "/mod/deep", "p")
 assert(uv.fs_symlink(A .. "/sub", tmp .. "/link"), "symlink failed")
-for _, p in ipairs({ A, A .. "/sub", tmp .. "/link", B, C }) do
-  local zid = fn.system({ "zsh", "-f", "-c", 'source "$1" && cd "$2" && _dev_project_id', "_", devzsh, p }):gsub("\n$", "")
-  assert(vim.v.shell_error == 0 and zid == S.id(p), "id of " .. p .. ": shell " .. zid .. ", lua " .. S.id(p))
-  local zsock = fn.system({ "zsh", "-f", "-c", 'source "$1" && _dev_sock "$2"', "_", devzsh, zid }):gsub("\n$", "")
+local paths = { A, A .. "/sub", tmp .. "/link", B, C, tmp .. "/wt/deep", A .. "/mod/deep", A .. "/sub/inner", A .. "/.git/refs" }
+for _, p in ipairs(paths) do
+  local code, zid = zsh('cd "$1" && _dev_project_id', p)
+  assert(code == 0 and zid == S.id(p), "id of " .. p .. ": shell " .. zid .. ", lua " .. S.id(p))
+  local _, zsock = zsh('_dev_sock "$1"', zid)
   assert(zsock == S.sock(zid), "socket of " .. p .. ": shell " .. zsock .. ", lua " .. S.sock(zid))
 end
 assert(S.id(A .. "/sub") == S.id(A) and S.id(tmp .. "/link") == S.id(A) and S.id(B) ~= S.id(A), "project ids do not follow the git root")
+-- Where git answers, the project root is the root git names.
+for _, p in ipairs({ tmp .. "/wt/deep", A .. "/mod/deep", A .. "/sub/inner" }) do
+  local top = git("-C", p, "rev-parse", "--show-toplevel")
+  assert(S.root(p) == top, "root of " .. p .. ": " .. S.root(p) .. ", git " .. top)
+end
+-- The log of a server, with and without XDG_STATE_HOME.
+for _, state in ipairs({ tmp .. "/state", "" }) do
+  vim.env.XDG_STATE_HOME = state
+  local _, zlog = zsh('_dev_log "$1"', "abc")
+  assert(zlog == S.log("abc"), "log: shell " .. zlog .. ", lua " .. S.log("abc"))
+end
+vim.env.XDG_STATE_HOME = tmp .. "/state"
+-- No runtime dir of this user: both refuse, none falls back to /tmp.
+local rt = vim.env.XDG_RUNTIME_DIR
+for _, bad in ipairs({ "", tmp .. "/nodir", fn.fnamemodify(vim.v.progpath, ":h"), false }) do
+  vim.env.XDG_RUNTIME_DIR = bad or nil
+  local code, out = zsh("_dev_sock abc")
+  assert(code ~= 0 and out == "" and S.sock("abc") == nil and S.dir() == nil, "runtime dir " .. tostring(bad) .. ": shell " .. out .. ", lua " .. tostring(S.sock("abc")))
+end
+vim.env.XDG_RUNTIME_DIR = rt
 ok("lua-and-shell-name-the-same-socket")
 
 local jobs = {}
@@ -62,12 +114,12 @@ local function server(sock, mux)
   local args = mux and { "nvim", "--headless", "--listen", sock, "--cmd", "let g:mux = 1" }
     or { vim.v.progpath, "-u", "NONE", "--headless", "--listen", sock }
   jobs[#jobs + 1] = fn.jobstart(args)
-  poll("server " .. sock, function() return S.alive(sock, 100) end)
+  poll("server " .. sock, function() return S.state(sock, 100) == "alive" end)
   return jobs[#jobs]
 end
 -- Project A (opened from its subdirectory, as `dev` there does) with two
 -- agents, one blocked; `dev -n foo` from B with none.
-local sA, sN = S.sock(S.id(A .. "/sub")), S.sock("foo")
+local sA, sN = S.sock(S.id(A .. "/sub")), S.sock("n.foo")
 server(sA, true)
 server(sN, true)
 local out, errs = S.call({ sA }, [[
@@ -82,14 +134,14 @@ assert(out[sN] == 1, "no space in the named server: " .. vim.inspect(errs))
 -- Not listed: a stale socket (its server killed) and a plain nvim.
 local dead = S.sock("dead")
 uv.kill(fn.jobpid(server(dead, true)), "sigkill")
-poll("the killed server's socket to go stale", function() return not S.alive(dead, 100) end)
+poll("the killed server's socket to go stale", function() return S.state(dead, 100) == "dead" end)
 assert(uv.fs_stat(dead), "the stale socket file is gone: nothing tested")
 server(tmp .. "/run/nvim.4242.0", false)
 
 local list = S.list()
 assert(#list == 2, "expected 2 sessions: " .. vim.inspect(list))
 local foo, pa = list[1], list[2]
-assert(foo.sock == sN and foo.name == "foo" and foo.id == "foo" and foo.dir == B and foo.agents == 0, "named session row: " .. vim.inspect(foo))
+assert(foo.sock == sN and foo.name == "foo" and foo.id == "n.foo" and foo.dir == B and foo.agents == 0, "named session row: " .. vim.inspect(foo))
 assert(pa.sock == sA and pa.name == "proj a" and pa.dir == A and pa.agents == 2 and pa.blocked == 1 and pa.working == 0, "project session row: " .. vim.inspect(pa))
 assert(not foo.current and not pa.current, "a session is current in a plain nvim")
 assert(S.text(pa, 6) == "proj a  2 agents · 1 blocked" and S.text(foo, 6) == "foo     0 agents · idle", "row text: " .. S.text(pa, 6) .. " | " .. S.text(foo, 6))
@@ -197,6 +249,180 @@ vim.ui.select = function(list, opts) items = vim.tbl_map(opts.format_item, list)
 fn.maparg("<leader>ml", "n", false, true).callback()
 assert(items and #items == 3 and items[2] == "  new     0 agents · idle", "switcher items: " .. vim.inspect(items))
 ok("leader-ml-lists-the-sessions")
+vim.g.mux = nil
+
+local notes = {}
+vim.notify = function(m) notes[#notes + 1] = m end
+-- The :connect commands `f` runs (mux.lua, loaded above, redraws on its own).
+local function cmds_of(f, ...)
+  cmds = {}
+  vim.cmd = function(c) if c:match("^connect") then cmds[#cmds + 1] = c end end
+  local okk, e = pcall(f, ...)
+  vim.cmd = real_cmd
+  assert(okk, e)
+  return cmds
+end
+local function ino(p) local st = uv.fs_stat(p) return st and st.ino end
+local function gone(pid) return vim.wait(3000, function() return not uv.kill(pid, 0) end, 50) end
+local function has(list, text)
+  for _, l in ipairs(list) do if l:find(text, 1, true) then return true end end
+end
+
+-- What is at a socket, decided the same way by both: a live server, one too
+-- busy to answer (its loop blocked; a listener that never answers), a stale
+-- socket (refused), nothing, a plain file, a file of another user.
+local D = tmp .. "/busy"
+fn.mkdir(D, "p")
+local sD, sL = S.sock(S.id(D)), S.sock("n.lis")
+-- Busy: its loop blocked for a minute. Two more, for the list's deadline.
+local busy = {}
+for _, sock in ipairs({ sD, S.sock("n.slow2"), S.sock("n.slow3") }) do
+  busy[#busy + 1] = server(sock, sock == sD)
+  vim.rpcnotify(fn.sockconnect("pipe", sock, { rpc = true }), "nvim_exec_lua", "vim.uv.sleep(60000)", {})
+end
+local lis = fn.jobstart({ "zsh", "-fc", 'zmodload zsh/net/socket zsh/zselect && zsocket -l -- "$1" && zselect -t 6000', "_", sL })
+poll("the listener", function() return uv.fs_stat(sL) ~= nil end)
+-- Its backlog full: a connection is refused although it listens.
+for _ = 1, 4 do pcall(fn.sockconnect, "pipe", sL, { rpc = true }) end
+assert(not pcall(fn.sockconnect, "pipe", sL, { rpc = true }), "the listener's backlog is not full")
+fn.writefile({}, tmp .. "/run/nvim-mux-file.sock")
+local cases = {
+  { sA, "alive" }, { sD, "busy" }, { sL, "busy" }, { dead, "dead" }, { tmp .. "/run/nvim-mux-none.sock", "dead" },
+  { tmp .. "/run/nvim-mux-file.sock", "dead" }, { vim.v.progpath, "foreign" },
+}
+for _, c in ipairs(cases) do
+  local _, zstate = zsh('_dev_state "$1"', c[1])
+  local lstate = S.state(c[1], 500)
+  assert(zstate == c[2] and lstate == c[2], c[1] .. ": expected " .. c[2] .. ", shell " .. zstate .. ", lua " .. lstate)
+end
+os.remove(tmp .. "/run/nvim-mux-file.sock")
+ok("lua-and-shell-tell-alive-busy-dead-and-foreign-apart")
+
+-- Busy is not dead: neither `dev` nor the new-session row removes a busy
+-- server's socket or starts a second server on it.
+local before_ino = ino(sD)
+local code, _, zerr = zsh('cd "$1" && dev', D)
+assert(code ~= 0 and zerr:find("server busy, try again", 1, true), "dev on a busy server: " .. code .. " " .. zerr)
+notes = {}
+assert(#cmds_of(S.new, D) == 0 and has(notes, "server busy, try again"), "new session on a busy server: " .. vim.inspect(notes))
+assert(ino(sD) == before_ino and uv.kill(fn.jobpid(busy[1]), 0), "the busy server's socket was replaced")
+ok("a-busy-server-is-never-replaced")
+
+-- Another user's file is never connected to or attached.
+notes = {}
+assert(#cmds_of(S.attach, vim.v.progpath) == 0 and has(notes, "another user"), "attach to another user's file: " .. vim.inspect(notes))
+ok("another-users-socket-is-not-touched")
+
+-- The list: a busy server as a row marked busy (attachable), the legacy
+-- server as `legacy`, a server with an old config marked, and servers whose
+-- reply is malformed left out, all within one deadline.
+local sG = tmp .. "/run/nvim-mux.sock"
+server(sG, true)
+local bad = {}
+for i, reply in ipairs({ '{ dirs = "x" }', "7", '{ dirs = { 1, {} }, agents = "2", blocked = 0, working = 0, done = 0 }' }) do
+  bad[i] = S.sock("n.bad" .. i)
+  server(bad[i], true)
+  out = S.call({ bad[i] }, ([[
+    local real = loadstring
+    _G.loadstring = function(c) if c:find("mux_dir", 1, true) then return function() return %s end end return real(c) end
+    return 1
+  ]]):format(reply))
+  assert(out[bad[i]] == 1, "bad server " .. i)
+end
+out = S.call({ sN }, "Mux.init = '/old/init.lua' return 1")
+assert(out[sN] == 1, "old config not set")
+local t0 = uv.hrtime()
+list = S.list()
+local elapsed = (uv.hrtime() - t0) / 1e6
+local texts = vim.tbl_map(function(s) return S.text(s, 0) end, list)
+assert(elapsed < 450, "the list took " .. elapsed .. " ms with three busy servers")
+assert(has(texts, S.id(D) .. "  busy") and has(texts, "lis  busy"), "busy rows: " .. vim.inspect(texts))
+assert(has(texts, "legacy  0 agents · idle") and not has(texts, "legacy  0 agents · idle · old"), "legacy row: " .. vim.inspect(texts))
+assert(has(texts, "foo  0 agents · idle · old config") and has(texts, "proj a  2 agents · 1 blocked") and not has(texts, "blocked · old"), "old config rows: " .. vim.inspect(texts))
+assert(not has(texts, "bad"), "a malformed reply listed: " .. vim.inspect(texts))
+assert(cmds_of(S.attach, sD)[1] == "connect! " .. fn.fnameescape(sD), "attach to a busy server: " .. vim.inspect(cmds))
+assert(cmds_of(S.attach, sG)[1] == "connect! " .. fn.fnameescape(sG), "attach to the legacy server: " .. vim.inspect(cmds))
+local asked, answer = 0, 2
+local real_confirm = fn.confirm
+fn.confirm = function() asked = asked + 1 return answer end
+assert(#cmds_of(S.attach, sN) == 0 and asked == 1, "old config, cancel: " .. vim.inspect(cmds))
+answer = 1
+assert(cmds_of(S.attach, sN)[1] == "connect! " .. fn.fnameescape(sN) and asked == 2, "old config, attach: " .. vim.inspect(cmds))
+assert(cmds_of(S.attach, sA)[1] and asked == 2, "asked about a server with the current config")
+fn.confirm = real_confirm
+ok("busy-legacy-and-old-config-rows-malformed-replies-dropped")
+
+-- The start screen is built with all of that around, and without the sprite
+-- when krabby is missing or fails.
+for _, krabby in ipairs({ { "#!" .. sh, "exit 1" }, false }) do
+  if krabby then fn.writefile(krabby, tmp .. "/bin/krabby") else os.remove(tmp .. "/bin/krabby") end
+  vim.cmd("enew")
+  local blank, path = api.nvim_get_current_buf(), vim.env.PATH
+  -- Missing: nowhere on PATH, the system's krabby included.
+  if not krabby then vim.env.PATH = tmp .. "/bin" end
+  api.nvim_exec_autocmds("VimEnter", {})
+  vim.env.PATH = path
+  screen = api.nvim_get_current_buf()
+  assert(screen ~= blank and vim.bo[screen].buftype == "terminal", "no start screen, krabby " .. (krabby and "failing" or "missing"))
+  wait("the start screen without a sprite", function() return row("new session here") ~= nil end)
+  assert(row("busy") and row("legacy") and not row("sprite"), "start screen: " .. vim.inspect(api.nvim_buf_get_lines(screen, 0, -1, false)))
+end
+ok("start-screen-without-sprite-or-with-a-malformed-session")
+
+-- One start at a time per socket, the same lock as dev's: held elsewhere,
+-- the new-session row waits for it.
+local E = tmp .. "/locked"
+fn.mkdir(E, "p")
+local sE = S.sock(S.id(E))
+local holder = fn.jobstart({ "flock", (sE:gsub("%.sock$", ".lock")), "sleep", "1.5" })
+vim.wait(300)
+t0 = uv.hrtime()
+assert(cmds_of(S.new, E)[1] == "connect! " .. fn.fnameescape(sE), "new session after the lock: " .. vim.inspect(notes))
+assert((uv.hrtime() - t0) / 1e6 > 900, "the new session did not wait for the lock")
+fn.jobwait({ holder }, 3000)
+ok("a-start-waits-for-the-lock-dev-uses")
+
+-- A server that does not start: said so with its log, its process stopped.
+local F = tmp .. "/fails"
+fn.mkdir(F, "p")
+vim.env.FAIL_START = "1"
+notes = {}
+assert(#cmds_of(S.new, F) == 0 and has(notes, "server did not start, see " .. S.log(S.id(F))), "failed start: " .. vim.inspect(notes))
+assert(fn.readfile(S.log(S.id(F)))[1] == "boom", "the failed server's output is not in its log")
+vim.env.FAIL_START, vim.env.HANG_START = nil, "1"
+notes = {}
+assert(#cmds_of(S.new, F) == 0 and has(notes, "server did not start"), "hung start: " .. vim.inspect(notes))
+vim.env.HANG_START = nil
+assert(gone(tonumber(fn.readfile(tmp .. "/hang.pid")[1])), "the server that did not start is still running")
+ok("a-failed-start-names-its-log-and-leaves-nothing-running")
+
+-- `dev` itself against a real server: the config it compares is the one the
+-- server reports, and a failing Mux.open fails the command.
+local G = tmp .. "/real"
+fn.mkdir(G, "p")
+local function dev_in(dir, input)
+  local r = vim.system({ "zsh", "-f", "-c", 'source "$1" && nvim() { if [[ $3 == --remote-ui ]]; then print -r -- "UI $2"; else command nvim "$@"; fi } && cd "$2" && dev',
+    "_", devzsh, dir }, { text = true, stdin = input or "" }):wait()
+  return r.code, r.stdout, r.stderr
+end
+local sR = S.sock(S.id(G))
+local rc, sout, serr = dev_in(G)
+assert(rc == 0 and sout == "UI " .. sR .. "\n" and not serr:find("old config", 1, true), "dev in a new project: " .. rc .. " " .. sout .. serr)
+out = S.call({ sR }, "return vim.t.mux_dir", nil, 1000)
+assert(out[sR] == G, "dev opened no space: " .. vim.inspect(out))
+S.call({ sR }, "Mux.open = function() error('no space here') end return 1")
+rc, sout, serr = dev_in(G)
+assert(rc ~= 0 and sout == "" and serr:find("no space here", 1, true), "dev with a failing Mux.open: " .. rc .. " " .. sout .. serr)
+ok("dev-against-a-real-server")
+
+-- C1 controls are stripped like C0, by the one helper the panels use too;
+-- the new-session row takes the directory only.
+assert(S.text({ name = "a\194\133b\27c", agents = 0, blocked = 0, working = 0, done = 0 }, 0) == "abc  0 agents · idle", "control bytes in a row")
+assert(debug.getinfo(S.new, "u").nparams == 1, "Sessions.new takes more than the directory")
+ok("rows-are-cleaned-and-new-takes-a-directory")
+
+for _, j in ipairs(busy) do uv.kill(fn.jobpid(j), "sigkill") end
+fn.jobstop(lis)
 
 S.call({ sC }, "vim.schedule(function() vim.cmd('qa!') end) return 1")
 for _, j in ipairs(jobs) do fn.jobstop(j) end

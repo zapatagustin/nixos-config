@@ -1,13 +1,16 @@
 # Check of the `dev` launcher (dev.zsh) against a stub nvim, no real server.
 #   zsh modules/home-manager/shells/zsh/check-dev.zsh [path/to/dev.zsh]
-# The stub: `--listen S` creates file S (a live server), `--server S --remote-expr`
-# succeeds only while S exists, and every call is logged to $LOG.
+# The stub: `--listen S` creates socket file S (a live server), `--server S` answers
+# while S is a socket, and every call is logged to $LOG. Markers next to S change
+# that: S.dead (refused, as a stale socket), S.busy (takes the connection, never
+# answers); in $T: fail-start (dies at once), slow-start (listens after 0.3 s),
+# hang-start (listens, never answers, stays).
 emulate -L zsh
 
 src=${1:-${0:A:h}/dev.zsh}
 T=$(mktemp -d) && T=${T:A}
 trap 'rm -rf "$T"' EXIT
-export FDLOG=$T/fds HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/cfg LOG=$T/log
+export T FDLOG=$T/fds HOME=$T/home XDG_RUNTIME_DIR=$T/run XDG_CONFIG_HOME=$T/cfg LOG=$T/log
 mkdir -p $HOME $XDG_RUNTIME_DIR $XDG_CONFIG_HOME/nvim $T/bin
 : > $XDG_CONFIG_HOME/nvim/init.lua
 : > $LOG
@@ -18,13 +21,25 @@ cat > $T/bin/nvim <<'STUB'
 #!/bin/sh
 # argv: --server S --remote-expr X | --server S --remote-ui | --headless --listen S ...
 case "$1" in
-  --headless) shift 2; : > "$1"; echo "LISTEN $1" >> "$LOG" ;;
+  --headless)
+    shift 2
+    [ -e "$T/fail-start" ] && { echo boom >&2; exit 1; }
+    [ -e "$T/slow-start" ] && sleep 0.3
+    rm -f "$1.dead" "$1.busy" # a new server, not the one that was there
+    zsh -fc 'zmodload zsh/net/socket && zsocket -l -- "$1"' _ "$1"
+    echo "LISTEN $1" >> "$LOG"
+    [ -e "$T/hang-start" ] && { : > "$1.busy"; sleep 8; } ;;
   --server)
     s=$2
-    [ -e "$s" ] || exit 1
+    if [ ! -S "$s" ] || [ -e "$s.dead" ]; then
+      echo "E247: Failed to connect to '$s': connection refused. Send expression failed."
+      exit 2
+    fi
     case "$3" in
       --remote-ui) echo "UI $s" >> "$LOG" ;;
       --remote-expr)
+        echo "RPC $s" >> "$LOG"
+        [ -e "$s.busy" ] && exec sleep 10
         # Where the client's stdin and stderr point (a terminal there costs 1 s).
         echo "FD $(readlink /proc/$$/fd/0) $(readlink /proc/$$/fd/2)" >> "$FDLOG"
         case "$4" in
@@ -56,7 +71,13 @@ run() {
 lastsock() { sed -n 's/^UI //p' $LOG | tail -1 }
 has_sock() { [[ -n "$(lastsock)" ]] }
 rx() { [[ $1 =~ $2 ]] }
-reset() { rm -f $XDG_RUNTIME_DIR/*(N) }
+reset() { rm -f $XDG_RUNTIME_DIR/*(N) $T/*-start(N) }
+# A socket file, as a live server leaves it (the stub answers on it).
+mksock() { zsh -fc 'zmodload zsh/net/socket && zsocket -l -- "$1"' _ "$1" }
+# A file of another user: the store is root's.
+foreign=${commands[zsh]:A}
+# A process that has exited (a zombie too: nobody may reap it in the sandbox).
+gone() { [[ ! -e /proc/$1 || "$(</proc/$1/stat)" == *") Z "* ]] }
 
 mkdir -p $T/repo1/sub/deep $T/repo2 $T/plain
 git -C $T/repo1 init -q; git -C $T/repo2 init -q
@@ -79,16 +100,18 @@ expect "plain dir, reattach -> same socket" [ "$(run $T/plain; lastsock)" = "$sp
 reset
 run $T/repo1 -n foo; n1=$(lastsock)
 run $T/plain -n foo; n2=$(lastsock)
-expect "-n foo -> same socket from two directories" [ "$n1" = "$n2" -a "${n1:t}" = nvim-mux-foo.sock ]
+expect "-n foo -> same socket from two directories" [ "$n1" = "$n2" -a "${n1:t}" = nvim-mux-n.foo.sock ]
 expect "-n foo differs from the project socket" [ "$n1" != "$s1" ]
+run $T/plain -n ${${s1:t}[10,21]}
+expect "-n with a project's id does not take its socket" eval '[ $rc -eq 0 -a -n "$(lastsock)" -a "$(lastsock)" != "$s1" ]'
 for bad_name in 'a/b' '' "$(printf 'a%.0s' {1..33})" 'a b' 'é' 'a.b' '..'; do
   reset; run $T/plain -n "$bad_name"
   expect "-n '$bad_name' rejected, nothing touched" [ $rc -ne 0 -a ! -s $LOG -a -z "$(print -l $XDG_RUNTIME_DIR/*(N))" ]
 done
 reset; run $T/plain -n "$(printf 'a%.0s' {1..32})"
-expect "32-char name accepted" [ $rc -eq 0 ] && has_sock
+expect "32-char name accepted" eval '[ $rc -eq 0 ] && has_sock'
 reset; run $T/plain -n A_b-9
-expect "name with _ - digits accepted" [ $rc -eq 0 ] && has_sock
+expect "name with _ - digits accepted" eval '[ $rc -eq 0 ] && has_sock'
 reset; run $T/plain -n
 expect "-n without value rejected" [ $rc -ne 0 -a ! -s $LOG ]
 reset; run $T/plain badspec
@@ -110,23 +133,26 @@ dir" -n q
 expect "newline in directory refused loudly" [ $rc -ne 0 -a -n "$err" -a ! -s $LOG ]
 
 # inside a mux server: only open there, never attach; legacy name included
-reset; : > $XDG_RUNTIME_DIR/nvim-mux-abc.sock
+reset; mksock $XDG_RUNTIME_DIR/nvim-mux-abc.sock
 NVIM=$XDG_RUNTIME_DIR/nvim-mux-abc.sock run $T/plain c
 expect "inside a mux server: opens there" grep -qF "OPEN $XDG_RUNTIME_DIR/nvim-mux-abc.sock" $LOG
 expect "inside a mux server: no attach, no new server" [ -z "$(grep -E '^(UI|LISTEN)' $LOG)" ]
-reset; : > $XDG_RUNTIME_DIR/nvim-mux.sock
+reset; mksock $XDG_RUNTIME_DIR/nvim-mux.sock
 NVIM=$XDG_RUNTIME_DIR/nvim-mux.sock run $T/plain
-expect "inside the legacy server: opens there, silent" [ -z "$err" ] && grep -qF "OPEN $XDG_RUNTIME_DIR/nvim-mux.sock" $LOG && [ -z "$(grep -E '^(UI|LISTEN)' $LOG)" ]
-reset; : > $XDG_RUNTIME_DIR/nvim-mux-abc.sock
+expect "inside the legacy server: opens there, silent" eval '[ -z "$err" ] && grep -qF "OPEN $XDG_RUNTIME_DIR/nvim-mux.sock" $LOG && [ -z "$(grep -E "^(UI|LISTEN)" $LOG)" ]'
+reset; ln -s $foreign $XDG_RUNTIME_DIR/nvim-mux-abc.sock
+NVIM=$XDG_RUNTIME_DIR/nvim-mux-abc.sock run $T/plain
+expect "inside another user's socket: refused, not called" eval '[ $rc -ne 0 -a ! -s $LOG ] && [[ $err == *"another user"* ]]'
+reset; mksock $XDG_RUNTIME_DIR/nvim-mux-abc.sock
 NVIM=/elsewhere/nvim.sock run $T/plain
 expect "inside another nvim: attaches normally" has_sock
 
 # legacy server alive: one notice, nothing orphaned silently
 reset
 run $T/plain; expect "no legacy server: no notice" [ -z "$err" ]
-: > $XDG_RUNTIME_DIR/nvim-mux.sock
+mksock $XDG_RUNTIME_DIR/nvim-mux.sock
 run $T/plain
-expect "live legacy socket: one notice with attach and close" [ "$(print -r -- "$err" | wc -l)" = 1 ] && [[ "$err" == *"$XDG_RUNTIME_DIR/nvim-mux.sock"*"--remote-ui"*"qa!"* ]]
+expect "live legacy socket: one notice with attach and close" eval '[ "$(print -r -- "$err" | wc -l)" = 1 ] && [[ "$err" == *"$XDG_RUNTIME_DIR/nvim-mux.sock"*"--remote-ui"*"qa!"* ]]'
 expect "legacy socket is left alone" [ -e $XDG_RUNTIME_DIR/nvim-mux.sock ]
 expect "launcher still attaches to the project server" has_sock
 
@@ -135,11 +161,64 @@ reset
 run $T/repo1; s1=$(lastsock); run $T/repo2; s2=$(lastsock)
 : > $s1.stale
 : > $LOG; out=$(cd $T/repo1 && print n | dev 2>$T/err); rc=$?
-expect "stale server, answer n: refused, no attach" [ $rc -ne 0 -a -z "$(lastsock)" ] && grep -q "old config" $T/err
+expect "stale server, answer n: refused, no attach" eval '[ $rc -ne 0 -a -z "$(lastsock)" ] && grep -q "old config" $T/err'
 : > $LOG; out=$(cd $T/repo1 && print y | dev 2>$T/err); rc=$?
-expect "stale server, answer y: attaches" [ $rc -eq 0 -a "$(lastsock)" = "$s1" ]
+expect "stale server, answer y: asked, attaches" eval '[ $rc -eq 0 -a "$(lastsock)" = "$s1" ] && grep -q "old config" $T/err'
 run $T/repo2
 expect "other server not stale: no prompt" [ $rc -eq 0 -a -z "$err" -a "$(lastsock)" = "$s2" ]
+
+# busy is not dead: a server that takes the connection but does not answer keeps
+# its socket, gets no second server, and the shell is not held past the probe
+reset
+run $T/repo1; s1=$(lastsock)
+: > $s1.busy
+SECONDS=0; run $T/repo1; t=$SECONDS
+expect "busy server: refused, no new server, no attach" eval '[ $rc -ne 0 -a -S $s1 -a -z "$(grep -E "^(UI|LISTEN)" $LOG)" ] && [[ $err == *"server busy, try again"* ]]'
+expect "busy server: answered within the probe's bound" [ ${t%.*} -lt 5 ]
+rm $s1.busy; : > $s1.dead
+run $T/repo1
+expect "refused (stale) socket: replaced by a new server" eval '[ $rc -eq 0 ] && grep -q "^LISTEN $s1\$" $LOG && has_sock'
+rm -f $s1.dead $s1; : > $s1
+run $T/repo1
+expect "not a socket: replaced by a new server" eval '[ $rc -eq 0 -a -S $s1 ] && grep -q "^LISTEN $s1\$" $LOG'
+reset; mksock $XDG_RUNTIME_DIR/nvim-mux.sock; : > $XDG_RUNTIME_DIR/nvim-mux.sock.busy
+SECONDS=0; run $T/plain; t=$SECONDS
+expect "busy legacy server: still one notice, bounded" eval '[ $rc -eq 0 -a ${t%.*} -lt 5 ] && [[ $err == *"old server"* ]] && has_sock'
+
+# another user's socket is never probed, removed or attached
+reset; ln -s $foreign $s1
+run $T/repo1
+expect "another user's project socket: refused, untouched" eval '[ $rc -ne 0 -a -L $s1 -a ! -s $LOG ] && [[ $err == *"another user"* ]]'
+reset; ln -s $foreign $XDG_RUNTIME_DIR/nvim-mux.sock
+run $T/plain
+expect "another user's legacy socket: no probe, no notice" eval '[ -z "$err" ] && ! grep -q "^RPC $XDG_RUNTIME_DIR/nvim-mux.sock\$" $LOG && has_sock'
+
+# no runtime dir of this user: refused, no /tmp fallback
+reset
+for rt in '' $T/nodir $foreign:h; do
+  XDG_RUNTIME_DIR=$rt run $T/plain
+  expect "XDG_RUNTIME_DIR '$rt': refused, nothing touched" eval '[ $rc -ne 0 -a ! -s $LOG ] && [[ $err == *XDG_RUNTIME_DIR* ]]'
+done
+(unset XDG_RUNTIME_DIR; run $T/plain; [ $rc -ne 0 -a ! -s $LOG ]) && ok "XDG_RUNTIME_DIR unset: refused" || bad "XDG_RUNTIME_DIR unset: refused"
+
+# two dev at once for one project: one server, both attached to it
+reset; : > $T/slow-start; : > $LOG
+(cd $T/repo1 && dev </dev/null >/dev/null 2>&1) &
+(cd $T/repo1 && dev </dev/null >/dev/null 2>&1) &
+wait
+expect "two starts at once: one server" [ "$(grep -c '^LISTEN ' $LOG)" = 1 ]
+expect "two starts at once: both attached to it" [ "$(grep -c "^UI $s1\$" $LOG)" = 2 ]
+
+# a server that does not start: its output in the log, said so, nothing left running
+reset; : > $T/fail-start
+run $T/repo1
+log=$HOME/.local/state/nvim-mux/${${s1:t}[10,21]}.log
+expect "failed start: refused, names the log" eval '[ $rc -ne 0 ] && ! has_sock && [[ $err == *"server did not start, see $log"* ]]'
+expect "failed start: the server's output is in the log" grep -qx boom $log
+reset; : > $T/hang-start
+run $T/repo1
+pid=$(<${log%.log}.pid)
+expect "start that never answers: refused, its process stopped" eval '[ $rc -ne 0 ] && [[ $err == *"server did not start"* ]] && gone $pid'
 
 # path length
 reset
