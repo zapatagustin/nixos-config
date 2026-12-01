@@ -26,6 +26,16 @@ opt.splitright = true
 opt.completeopt = { "menuone", "noselect" }
 opt.updatetime = 250
 opt.ttimeoutlen = 300 -- terminal: single Esc pasa al programa, EscEsc rápido sale
+-- House style (lua/style.lua): sharp single-line borders on every float that
+-- does not set its own (LSP hover, diagnostics, oil, nvim-cmp), 1-cell rules
+-- between windows, no `~` past the end of a buffer. Only glyphs the font
+-- (PxPlus IBM VGA8) has.
+opt.winborder = "single"
+opt.fillchars = {
+  vert = "│", horiz = "─", horizup = "┴", horizdown = "┬",
+  vertleft = "┤", vertright = "├", verthoriz = "┼",
+  eob = " ", fold = " ", foldsep = "│", foldopen = "▼", foldclose = "►", msgsep = "─",
+}
 
 -- dvorak: normal/visual/operator commands land on QWERTY physical positions;
 -- insert mode, cmdline text and telescope prompts stay dvorak (langmap only

@@ -121,17 +121,18 @@ do
     return list
   end
 
-  -- `nixos-config  2 agentes · 1 esperando`, the name padded to `w` cells.
+  -- `nixos-config  2 agents · 1 blocked`, the name padded to `w` cells.
   -- Names come from directories: control bytes would reach the start
   -- screen's terminal as escape sequences.
   function S.text(s, w)
     local name = s.name:gsub("%c", "?")
     local n = s.agents
-    local parts = { n == 1 and "1 agente" or n .. " agentes" }
-    if s.blocked > 0 then parts[#parts + 1] = s.blocked .. " esperando" end
-    if s.working > 0 then parts[#parts + 1] = s.working .. " trabajando" end
-    if s.done > 0 then parts[#parts + 1] = s.done .. (s.done == 1 and " listo" or " listos") end
-    if not parts[2] then parts[2] = "en reposo" end
+    local parts = { n == 1 and "1 agent" or n .. " agents" }
+    -- The status words of the agents panel (lua/mux.lua).
+    if s.blocked > 0 then parts[#parts + 1] = s.blocked .. " blocked" end
+    if s.working > 0 then parts[#parts + 1] = s.working .. " working" end
+    if s.done > 0 then parts[#parts + 1] = s.done .. " done" end
+    if not parts[2] then parts[2] = "idle" end
     return name .. string.rep(" ", (w or 0) - fn.strdisplaywidth(name)) .. "  " .. table.concat(parts, " · ")
   end
 
@@ -187,7 +188,7 @@ do
     local w = 0
     for _, s in ipairs(list) do w = math.max(w, fn.strdisplaywidth(s.name)) end
     vim.ui.select(list, {
-      prompt = "sesiones",
+      prompt = "sessions",
       format_item = function(s) return (s.current and "● " or "  ") .. S.text(s, w) end,
     }, function(s)
       if s then S.attach(s.sock) end

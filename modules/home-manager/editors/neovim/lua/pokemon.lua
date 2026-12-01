@@ -17,14 +17,30 @@ vim.api.nvim_create_autocmd("VimEnter", {
       if w > sprite_w then sprite_w = w end
     end
 
+    -- No line may wrap: the terminal would push every later line down and
+    -- <CR> would act on the row above the cursor. A sprite wider than the
+    -- window is left out, a wider text line cut to end in "…".
+    local win_w = vim.api.nvim_win_get_width(0)
+    local win_h = vim.api.nvim_win_get_height(0)
+    if sprite_w > win_w then sprite, sprite_w = {}, 0 end
+    local function fit(text)
+      if vim.fn.strdisplaywidth(text) <= win_w then return text end
+      local cut = {}
+      for _, char in ipairs(vim.fn.split(text, "\\zs")) do
+        if vim.fn.strdisplaywidth(table.concat(cut) .. char) > win_w - 1 then break end
+        cut[#cut + 1] = char
+      end
+      return table.concat(cut) .. "…"
+    end
+
     local v = vim.version()
     local info = {
       ("NVIM v%d.%d.%d"):format(v.major, v.minor, v.patch),
       "",
-      "<space>ff  buscar archivos",
+      "<space>ff  find files",
       "<space>fg  grep",
-      "<space>e   arbol",
-      "q          cerrar",
+      "<space>e   file tree",
+      "q          close",
     }
     -- Plain nvim only (a dev server, lua/mux.lua, keeps this screen for its
     -- lifetime: a list would go stale): the dev sessions to continue and one
@@ -40,20 +56,18 @@ vim.api.nvim_create_autocmd("VimEnter", {
       local here = vim.fn.getcwd()
       -- The directory as the shell names it (symlinks kept), as `dev` opens it.
       if vim.env.PWD and vim.uv.fs_realpath(vim.env.PWD) == here then here = vim.env.PWD end
-      rows[#rows + 1] = { text = "nueva sesión aquí", act = function() S.new(here) end }
+      rows[#rows + 1] = { text = "new session here", act = function() S.new(here) end }
       info[#info + 1] = ""
-      info[#info + 1] = "sesiones"
+      info[#info + 1] = "sessions"
       first = #info
       local width = 0
       for i, r in ipairs(rows) do
-        r.text = (i <= 9 and i .. "  " or "   ") .. r.text
+        r.text = fit((i <= 9 and i .. "  " or "   ") .. r.text)
         width = math.max(width, vim.fn.strdisplaywidth(r.text))
       end
       for _, r in ipairs(rows) do info[#info + 1] = r.text .. string.rep(" ", width - vim.fn.strdisplaywidth(r.text)) end
     end
 
-    local win_w = vim.api.nvim_win_get_width(0)
-    local win_h = vim.api.nvim_win_get_height(0)
     local pad = string.rep(" ", math.max(0, math.floor((win_w - sprite_w) / 2)))
     local top = math.max(1, math.floor((win_h - #sprite - #info - 2) / 2))
 
@@ -61,9 +75,14 @@ vim.api.nvim_create_autocmd("VimEnter", {
     for _ = 1, top do lines[#lines + 1] = "" end
     for _, l in ipairs(sprite) do lines[#lines + 1] = pad .. l end
     lines[#lines + 1] = ""
+    -- Secondary text in base04 (lua/style.lua): ANSI 90 is base03 here, a
+    -- line colour, close to invisible on base00.
+    local hex = Style.palette().base04
+    local fg = ("\27[38;2;%d;%d;%dm"):format(tonumber(hex:sub(2, 3), 16), tonumber(hex:sub(4, 5), 16), tonumber(hex:sub(6, 7), 16))
     for _, l in ipairs(info) do
+      l = fit(l)
       local ipad = string.rep(" ", math.max(0, math.floor((win_w - vim.fn.strdisplaywidth(l)) / 2)))
-      lines[#lines + 1] = ipad .. "\27[90m" .. l .. "\27[0m"
+      lines[#lines + 1] = ipad .. fg .. l .. "\27[0m"
     end
 
     local replaced = vim.api.nvim_get_current_buf()

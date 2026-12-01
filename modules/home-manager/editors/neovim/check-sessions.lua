@@ -21,13 +21,15 @@ fn.mkdir(tmp .. "/run", "p")
 fn.mkdir(tmp .. "/bin", "p")
 local sh = fn.exepath("sh")
 -- `nvim` for the servers, Sessions.new's among them: this nvim with no user
--- config and the multiplexer loaded after `--cmd 'let g:mux = 1'`.
-fn.writefile({ "#!" .. sh, ("exec '%s' -u NONE \"$@\" --cmd 'luafile %s/mux.lua'"):format(vim.v.progpath, lua) }, tmp .. "/bin/nvim")
+-- config and the multiplexer (with the palette it takes its colours from)
+-- loaded after `--cmd 'let g:mux = 1'`.
+fn.writefile({ "#!" .. sh, ("exec '%s' -u NONE \"$@\" --cmd 'luafile %s/style.lua' --cmd 'luafile %s/mux.lua'"):format(vim.v.progpath, lua, lua) }, tmp .. "/bin/nvim")
 fn.writefile({ "#!" .. sh, "echo sprite" }, tmp .. "/bin/krabby")
 fn.setfperm(tmp .. "/bin/nvim", "rwxr-xr-x")
 fn.setfperm(tmp .. "/bin/krabby", "rwxr-xr-x")
 vim.env.PATH = tmp .. "/bin:" .. vim.env.PATH
 
+dofile(lua .. "/style.lua")
 dofile(lua .. "/sessions.lua")
 local S = Sessions
 
@@ -90,7 +92,7 @@ local foo, pa = list[1], list[2]
 assert(foo.sock == sN and foo.name == "foo" and foo.id == "foo" and foo.dir == B and foo.agents == 0, "named session row: " .. vim.inspect(foo))
 assert(pa.sock == sA and pa.name == "proj a" and pa.dir == A and pa.agents == 2 and pa.blocked == 1 and pa.working == 0, "project session row: " .. vim.inspect(pa))
 assert(not foo.current and not pa.current, "a session is current in a plain nvim")
-assert(S.text(pa, 6) == "proj a  2 agentes · 1 esperando" and S.text(foo, 6) == "foo     0 agentes · en reposo", "row text: " .. S.text(pa, 6) .. " | " .. S.text(foo, 6))
+assert(S.text(pa, 6) == "proj a  2 agents · 1 blocked" and S.text(foo, 6) == "foo     0 agents · idle", "row text: " .. S.text(pa, 6) .. " | " .. S.text(foo, 6))
 ok("live-mux-servers-listed-with-dirs-and-agents-stale-and-plain-skipped")
 
 -- Listed from inside a session, that session is the current one.
@@ -139,10 +141,10 @@ local function row(text)
     if l:find(text, 1, true) then return i end
   end
 end
-wait("the start screen's text", function() return row("nueva sesión aquí") ~= nil end)
+wait("the start screen's text", function() return row("new session here") ~= nil end)
 local rows = vim.tbl_filter(function(l) return l:match("^%s*%d  ") end, api.nvim_buf_get_lines(screen, 0, -1, false))
-assert(#rows == 3 and row("1  foo     0 agentes · en reposo") and row("2  proj a  2 agentes · 1 esperando") and row("3  nueva sesión aquí"), "start screen rows: " .. vim.inspect(rows))
-assert(row("sesiones") and row("cerrar") < row("sesiones") and row("sesiones") < row("1  foo"), "the block is not under the hints")
+assert(#rows == 3 and row("1  foo     0 agents · idle") and row("2  proj a  2 agents · 1 blocked") and row("3  new session here"), "start screen rows: " .. vim.inspect(rows))
+assert(row("sessions") and row("close") < row("sessions") and row("sessions") < row("1  foo"), "the block is not under the hints")
 for i = 1, 3 do assert(fn.maparg(tostring(i), "n", false, true).buffer == 1, "key " .. i .. " is not local to the start screen") end
 assert(fn.maparg("4", "n") == "", "a key for a row that does not exist")
 api.nvim_win_set_cursor(0, { row("2  proj a"), 0 })
@@ -150,11 +152,30 @@ local enter = fn.maparg("<CR>", "n", false, true).callback
 cmds = {}
 vim.cmd = function(c) cmds[#cmds + 1] = c end
 local okk, err = pcall(enter)
-api.nvim_win_set_cursor(0, { row("sesiones"), 0 })
+api.nvim_win_set_cursor(0, { row("sessions"), 0 })
 pcall(enter) -- not a row: nothing
 vim.cmd = real_cmd
 assert(okk and #cmds == 1 and cmds[1] == "connect! " .. fn.fnameescape(sA), "enter on a row: " .. tostring(err) .. vim.inspect(cmds))
 ok("start-screen-lists-sessions-and-a-new-one")
+
+-- In a narrow window a row is cut, not wrapped: <CR> still acts on its line.
+vim.cmd("vsplit")
+api.nvim_win_set_width(0, 14)
+api.nvim_exec_autocmds("VimEnter", {})
+screen = api.nvim_get_current_buf()
+wait("the narrow start screen", function() return row("1  foo") ~= nil end)
+for _, l in ipairs(api.nvim_buf_get_lines(screen, 0, -1, false)) do
+  assert(fn.strdisplaywidth(l) <= 14, "a line wider than the window: " .. l)
+end
+assert(row("2  proj a  2 …") and row("3  new sessio…"), "narrow rows: " .. vim.inspect(api.nvim_buf_get_lines(screen, 0, -1, false)))
+api.nvim_win_set_cursor(0, { row("2  proj a"), 0 })
+cmds = {}
+vim.cmd = function(c) cmds[#cmds + 1] = c end
+okk, err = pcall(fn.maparg("<CR>", "n", false, true).callback)
+vim.cmd = real_cmd
+assert(okk and cmds[1] == "connect! " .. fn.fnameescape(sA), "enter on a cut row: " .. tostring(err) .. vim.inspect(cmds))
+vim.cmd("only")
+ok("start-screen-rows-are-cut-to-the-window")
 
 -- The new-session row ends where `dev` from C would: its project's socket,
 -- the space of C open, this terminal attached.
@@ -174,7 +195,7 @@ dofile(lua .. "/mux.lua")
 local items
 vim.ui.select = function(list, opts) items = vim.tbl_map(opts.format_item, list) end
 fn.maparg("<leader>ml", "n", false, true).callback()
-assert(items and #items == 3 and items[2] == "  new     0 agentes · en reposo", "switcher items: " .. vim.inspect(items))
+assert(items and #items == 3 and items[2] == "  new     0 agents · idle", "switcher items: " .. vim.inspect(items))
 ok("leader-ml-lists-the-sessions")
 
 S.call({ sC }, "vim.schedule(function() vim.cmd('qa!') end) return 1")

@@ -255,17 +255,10 @@ if vim.g.mux then
   M.timer = vim.uv.new_timer()
   M.timer:start(1000, 1000, vim.schedule_wrap(render))
 
-  -- The colours, one palette for every Mux* group. stylix's neovim target
-  -- hands the base16 scheme to mini.base16 (MiniBase16.config.palette), which
-  -- init.lua sets up after this file: the groups are defined again at
-  -- VimEnter and on every colorscheme change. Without it (-u NONE) the dither
-  -- scheme of modules/theme/dither.yaml stands in.
-  local DITHER = {
-    base00 = "#16130D", base01 = "#1F1A12", base02 = "#2B2417", base03 = "#4A3F2A",
-    base04 = "#8A7B5E", base05 = "#C7B999", base06 = "#E1D8C5", base07 = "#F2EAD8",
-    base08 = "#8F5B38", base09 = "#B87B3D", base0A = "#D49A38", base0B = "#798879",
-    base0C = "#7FA08C", base0D = "#9A8B66", base0E = "#A97E4F", base0F = "#6B4A2E",
-  }
+  -- The colours, one palette for every Mux* group: Style.palette()
+  -- (lua/style.lua), stylix's scheme through mini.base16, which init.lua sets
+  -- up after this file: the groups are defined again at VimEnter and on every
+  -- colorscheme change. Without it (-u NONE) the dither scheme stands in.
   local HL = {
     MuxPanel = { fg = "base05", bg = "base01" },
     MuxHeader = { fg = "base06", bg = "base02", bold = true },
@@ -281,8 +274,7 @@ if vim.g.mux then
     MuxRule = { fg = "base03" },
   }
   local function highlights()
-    local mini = rawget(_G, "MiniBase16")
-    M.pal = vim.tbl_extend("force", DITHER, mini and mini.config and mini.config.palette or {})
+    M.pal = Style.palette()
     for name, spec in pairs(HL) do
       api.nvim_set_hl(0, name, { fg = M.pal[spec.fg], bg = spec.bg and M.pal[spec.bg], bold = spec.bold })
     end

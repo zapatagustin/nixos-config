@@ -8,6 +8,9 @@ local function wait(what, cond, ms)
   assert(vim.wait(ms or 5000, cond, 20), "timed out: " .. what)
 end
 
+-- The palette mux.lua takes its colours from, loaded before it in init.lua.
+dofile(here .. "/lua/style.lua")
+
 -- Without g:mux the file defines nothing.
 dofile(here .. "/lua/mux.lua")
 assert(Mux == nil, "Mux defined outside dev")
@@ -377,7 +380,7 @@ assert(started[1] == g and started[2] == "--use-config-file" and config_has("bor
 for key, value in pairs({ activeBorderColor = '["#D49A38", bold]', inactiveBorderColor = '["#4A3F2A"]', selectedLineBgColor = '["#2B2417"]', optionsTextColor = '["#9A8B66"]', defaultFgColor = '["#C7B999"]', unstagedChangesColor = '["#8F5B38"]' }) do
   assert(config_has("    " .. key .. ": " .. value), "lazygit's " .. key .. " is not " .. value .. ":\n" .. lg_config)
 end
-assert(not lg_config:find("rounded", 1, true), "lazygit has rounded borders")
+assert(select(2, lg_config:gsub("border:", "")) == 1, "lazygit sets a second border style:\n" .. lg_config)
 -- Its list (one spare line), up to half the column.
 local fits = math.min(api.nvim_buf_line_count(Mux.side) + 1, math.floor((api.nvim_win_get_height(panel()) + api.nvim_win_get_height(lg_win)) / 2))
 assert(api.nvim_win_get_height(panel()) == fits, "the panel does not fit its list: " .. api.nvim_win_get_height(panel()) .. " for " .. api.nvim_buf_line_count(Mux.side))
@@ -424,6 +427,7 @@ ok("lazygit-under-the-panel-in-a-repository-hides-with-it-and-is-no-agent")
 -- Entering an agent types into it only if the window still shows it: the
 -- file tree splits the agent's window, then puts its own buffer in the split.
 local child = fn.jobstart({ vim.v.progpath, "--embed", "--headless", "-u", "NONE", "--cmd", "let g:mux = 1" }, { rpc = true })
+fn.rpcrequest(child, "nvim_command", "luafile " .. fn.fnameescape(here .. "/lua/style.lua"))
 fn.rpcrequest(child, "nvim_command", "luafile " .. fn.fnameescape(here .. "/lua/mux.lua"))
 fn.rpcrequest(child, "nvim_exec_lua", "Mux.open(...) Mux.agent('sleeper', { 'sleep', '1008' })", { c })
 fn.rpcrequest(child, "nvim_input", "<C-\\><C-n>:topleft vsplit | enew<CR>")

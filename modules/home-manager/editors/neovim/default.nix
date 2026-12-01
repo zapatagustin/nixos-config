@@ -46,8 +46,9 @@ in
     ];
 
     plugins = with pkgs.vimPlugins; [
-      # deps, no config
-      nvim-web-devicons
+      # deps, no config. No nvim-web-devicons: its icons are Nerd Font glyphs,
+      # which the font (PxPlus IBM VGA8) does not have; without it telescope,
+      # oil and lualine draw no icons.
       plenary-nvim
 
       # snacks.nvim: unused since claudecode runs claude in a zellij pane
@@ -106,7 +107,12 @@ in
         plugin = telescope-nvim;
         type = "lua";
         config = ''
-          require("telescope").setup({})
+          require("telescope").setup({
+            defaults = {
+              -- sharp corners (house style, lua/style.lua) instead of its round ones
+              borderchars = { "─", "│", "─", "│", "┌", "┐", "┘", "└" },
+            },
+          })
           pcall(require("telescope").load_extension, "fzf")
         '';
       }
@@ -123,6 +129,12 @@ in
           local luasnip = require("luasnip")
           cmp.setup({
             snippet = { expand = function(args) luasnip.lsp_expand(args.body) end },
+            -- Borders come from 'winborder' (lua/options.lua), drawn in FloatBorder
+            -- (lua/style.lua) instead of the text colour.
+            window = {
+              completion = { winhighlight = "Normal:Pmenu,FloatBorder:FloatBorder,CursorLine:PmenuSel,Search:None" },
+              documentation = { winhighlight = "FloatBorder:FloatBorder" },
+            },
             mapping = cmp.mapping.preset.insert({
               ["<C-Space>"] = cmp.mapping.complete(),
               ["<CR>"] = cmp.mapping.confirm({ select = true }),
@@ -142,19 +154,66 @@ in
       {
         plugin = gitsigns-nvim;
         type = "lua";
-        config = ''require("gitsigns").setup()'';
+        # The default signs ┃ ┆ ▔ are not in the font.
+        config = ''
+          require("gitsigns").setup({
+            signs = { add = { text = "│" }, change = { text = "│" }, topdelete = { text = "‾" }, untracked = { text = "¦" } },
+            signs_staged = { add = { text = "│" }, change = { text = "│" }, topdelete = { text = "‾" } },
+          })
+        '';
       }
       {
         plugin = lualine-nvim;
         type = "lua";
-        config = ''require("lualine").setup({ options = { theme = "auto" } })'';
+        # The palette of lua/style.lua: a mode segment in its colour, plain │
+        # between components, no powerline separators, no Nerd Font icons.
+        config = ''
+          local p = Style.palette()
+          local function mode(bg)
+            return {
+              a = { fg = p.base00, bg = p[bg], gui = "bold" },
+              b = { fg = p.base05, bg = p.base02 },
+              c = { fg = p.base04, bg = p.base01 },
+            }
+          end
+          require("lualine").setup({
+            options = {
+              theme = {
+                normal = mode("base0D"),
+                insert = mode("base0B"),
+                visual = mode("base0E"),
+                replace = mode("base08"),
+                command = mode("base0A"),
+                terminal = mode("base0C"),
+                inactive = {
+                  a = { fg = p.base04, bg = p.base01 },
+                  b = { fg = p.base04, bg = p.base01 },
+                  c = { fg = p.base04, bg = p.base01 },
+                },
+              },
+              icons_enabled = false,
+              component_separators = { left = "│", right = "│" },
+              section_separators = { left = "", right = "" },
+            },
+          })
+        '';
       }
       {
         plugin = which-key-nvim;
         type = "lua";
         # Group names: without one a prefix shows as "+N keymaps".
         config = ''
-          require("which-key").setup()
+          -- Sharp border (which-key ignores 'winborder'), plain key names
+          -- instead of its Nerd Font ones, no icons.
+          local keys = { C = "C-", M = "M-", D = "D-", S = "S-" }
+          for _, k in ipairs({ "Up", "Down", "Left", "Right", "CR", "Esc", "ScrollWheelDown", "ScrollWheelUp", "NL", "BS", "Space", "Tab" }) do
+            keys[k] = "<" .. k .. ">"
+          end
+          for i = 1, 12 do keys["F" .. i] = "<F" .. i .. ">" end
+          require("which-key").setup({
+            win = { border = "single" },
+            icons = { mappings = false, rules = false, separator = "→", keys = keys },
+          })
           require("which-key").add({
             { "<leader>f", group = "find" },
             { "<leader>a", group = "agents" },
@@ -212,7 +271,24 @@ in
       {
         plugin = nvim-tree-lua;
         type = "lua";
-        config = ''require("nvim-tree").setup()'';
+        # No Nerd Font glyphs: no file or folder icons, ► ▼ for folders, indent
+        # lines for the hierarchy, plain git marks.
+        config = ''
+          require("nvim-tree").setup({
+            renderer = {
+              indent_markers = { enable = true },
+              icons = {
+                symlink_arrow = " → ",
+                show = { file = false, folder = false },
+                glyphs = {
+                  bookmark = "▪",
+                  folder = { arrow_closed = "►", arrow_open = "▼" },
+                  git = { unstaged = "×", staged = "✓", unmerged = "=", renamed = "»", untracked = "?", deleted = "-", ignored = "·" },
+                },
+              },
+            },
+          })
+        '';
       }
       {
         plugin = oil-nvim;
@@ -330,6 +406,7 @@ in
     # options + keymaps: no plugin-load-order dependency (command-style maps)
     initLua = ''
       ${luaFile "options.lua"}
+      ${luaFile "style.lua"}
       ${luaFile "keymaps.lua"}
       ${luaFile "sessions.lua"}
       ${luaFile "pokemon.lua"}
