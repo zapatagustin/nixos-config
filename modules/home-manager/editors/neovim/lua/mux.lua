@@ -512,10 +512,9 @@ if vim.g.mux then
       else
         vim.cmd(where .. " new")
         buf = api.nvim_get_current_buf()
-        M.git[dir] = buf
         local config = fn.tempname() .. ".yml"
         fn.writefile(lazygit_config(), config)
-        fn.jobstart({ "lazygit", "--use-config-file", config }, {
+        local started, job = pcall(fn.jobstart, { "lazygit", "--use-config-file", config }, {
           term = true,
           cwd = dir,
           on_exit = vim.schedule_wrap(function()
@@ -523,13 +522,25 @@ if vim.g.mux then
             if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
           end),
         })
-        vim.b[buf].mux_git = true
-        vim.bo[buf].filetype = "mux-git" -- lualine's extension (neovim/default.nix) draws its rule
-        vim.bo[buf].buflisted = false
-        pcall(api.nvim_buf_set_name, buf, "lazygit " .. vim.fs.basename(dir))
+        if started and job > 0 then
+          M.git[dir] = buf
+          vim.b[buf].mux_git = true
+          vim.bo[buf].filetype = "mux-git" -- lualine's extension (neovim/default.nix) draws its rule
+          vim.bo[buf].buflisted = false
+          pcall(api.nvim_buf_set_name, buf, "lazygit " .. vim.fs.basename(dir))
+        else
+          -- lazygit missing, or the directory gone: no window, buffer or
+          -- config left behind, and the next toggle tries again.
+          os.remove(config)
+          api.nvim_buf_delete(buf, { force = true })
+          buf = nil
+          vim.notify("mux: lazygit did not start" .. (started and "" or ": " .. tostring(job)), vim.log.levels.WARN)
+        end
       end
-      sidebar_win("GIT", "")
-      opened = opened or api.nvim_get_current_win()
+      if buf then
+        sidebar_win("GIT", "")
+        opened = opened or api.nvim_get_current_win()
+      end
     end
     -- The agents panel over lazygit keeps the height of its list (fit).
     if agents and show.agents then vim.wo[agents][0].winfixheight = true end
@@ -609,14 +620,15 @@ if vim.g.mux then
   -- agent's title), "+N" for its other windows, with "!" while an agent in it
   -- is blocked and "*" while one is done. The marks keep the tab's background
   -- (%$...$ inherits it).
+  -- The tabline does not scroll and nvim cuts a line that is too long at its
+  -- start, so the line is fitted here, from what each tab really draws, and
+  -- the current tab is always whole. The labels share the room equally, 12
+  -- to 48 cells; short of room the current tab keeps 12 and the others
+  -- shrink to 4, then show their number alone; still short, only the tabs
+  -- around the current one are drawn, "<" and ">" standing for the rest.
   function M.tabline()
-    local parts = {}
-    local tabs = space_tabs(vim.t.mux_dir)
-    -- Each tab gets an equal share of the line after the NAV band (5), less
-    -- what it draws around the label (index, " +N", mark, padding, rule: 11
-    -- at most): 12 to 48 cells. Past about 7 tabs on 200 columns the floor wins
-    -- and the end of the line is clipped by nvim.
-    local max = math.max(12, math.min(48, math.floor((vim.o.columns - 5) / math.max(#tabs, 1)) - 11))
+    local tabs, cur = space_tabs(vim.t.mux_dir), api.nvim_get_current_tabpage()
+    local items, sel = {}, 1
     for i, tab in ipairs(tabs) do
       local wins, mark = stack_wins(tab), ""
       local src = wins[1]
@@ -630,12 +642,61 @@ if vim.g.mux then
         end
       end
       local buf = src and api.nvim_win_get_buf(src)
-      local label = buf and buf ~= M.dash and M.label(buf, max) or ""
-      -- A rule between tabs, so neighbours do not run together.
-      parts[#parts + 1] = (i > 1 and "%#MuxRule#│" or "") .. (tab == api.nvim_get_current_tabpage() and "%#TabLineSel#" or "%#TabLine#")
-        .. " " .. i .. " " .. (label == "" and "-" or label:gsub("%%", "%%%%")) .. (#wins > 1 and " +" .. #wins - 1 or "") .. mark .. " "
+      local more = #wins > 1 and " +" .. #wins - 1 or ""
+      items[i] = {
+        buf = buf ~= M.dash and buf or nil, more = more, mark = mark,
+        hl = tab == cur and "%#TabLineSel#" or "%#TabLine#",
+        -- The cells around the label: " {i} ", " +N", the mark (2).
+        around = #tostring(i) + 3 + #more + (mark == "" and 0 or 2),
+      }
+      if tab == cur then sel = i end
     end
-    return table.concat(parts) .. "%#TabLineFill#%=" .. (M.nav and "%#MuxNav# NAV " or "")
+    local function label(item, max)
+      local text = item.buf and M.label(item.buf, max) or ""
+      return text == "" and "-" or text
+    end
+    for _, item in ipairs(items) do item.want = fn.strdisplaywidth(label(item, math.huge)) end
+    -- The cells drawn with the current tab's label cut to `own` and the
+    -- others' to `other` (nil: the number alone), the rules between tabs included.
+    local function width(own, other)
+      local total = #items - 1
+      for i, item in ipairs(items) do
+        local max = i == sel and own or other
+        total = total + item.around + (max and math.min(item.want, max) or -1)
+      end
+      return total
+    end
+    local room = vim.o.columns - (M.nav and 5 or 0) -- the NAV band
+    local own, other = 12, nil
+    for max = 48, 12, -1 do
+      if width(max, max) <= room then own, other = max, max break end
+    end
+    if not other then
+      for max = 11, 4, -1 do
+        if width(own, max) <= room then other = max break end
+      end
+    end
+    local parts, widths, used = {}, {}, #items - 1
+    for i, item in ipairs(items) do
+      local max = i == sel and own or other
+      local text = max and label(item, max)
+      parts[i] = item.hl .. " " .. i .. (text and " " .. text:gsub("%%", "%%%%") or "") .. item.more .. item.mark .. " "
+      widths[i] = item.around + (text and fn.strdisplaywidth(text) or -1)
+      used = used + widths[i]
+    end
+    local first, last = 1, #parts
+    if used > room then
+      first, last, used = sel, sel, widths[sel] + 2 -- "<" and ">"
+      local grew = true
+      while grew do
+        grew = false
+        if widths[last + 1] and used + 1 + widths[last + 1] <= room then last, used, grew = last + 1, used + 1 + widths[last + 1], true end
+        if widths[first - 1] and used + 1 + widths[first - 1] <= room then first, used, grew = first - 1, used + 1 + widths[first - 1], true end
+      end
+    end
+    -- A rule between tabs, so neighbours do not run together.
+    return (first > 1 and "%#TabLineFill#<" or "") .. table.concat(parts, "%#MuxRule#│", first, last)
+      .. (last < #parts and "%#TabLineFill#>" or "") .. "%#TabLineFill#%=" .. (M.nav and "%#MuxNav# NAV " or "")
   end
   vim.o.tabline = "%!v:lua.Mux.tabline()"
 

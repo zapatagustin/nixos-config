@@ -634,47 +634,85 @@ local ruled = Mux.tabline()
 assert(select(2, ruled:gsub("%%#MuxRule#│", "")) == 1 and ruled:find("^%%#TabLine#"), "tabline: no rule between two tabs: " .. ruled)
 ok("tabs-are-separated-by-a-rule")
 
--- A tab's label takes the room the tabline has: an equal share of the line
--- less the NAV band and what a tab draws around it, 12 to 48 cells. 2 and 4
--- tabs always fit; 12 tabs cannot (their floor alone is wider than 80 or 200
--- columns), so there the labels sit at the floor and nvim clips the end.
-local function tab_count() return select(2, Mux.tabline():gsub("%%#TabLine[#S]", "")) end
-local function drawn() -- the tab items, before the fill: display width and text
-  local items = Mux.tabline():match("^(.-)%%#TabLineFill#")
-  local out = api.nvim_eval_statusline(items, { use_tabline = true, maxwidth = 1000 })
+-- A tab's label takes the room the tabline has, measured from what each tab
+-- draws (number, "+N", mark, padding, rule), and the current tab is always
+-- whole, wherever it is: the line never needs nvim to cut it (nvim would
+-- cut its start). Equal shares of 12 to 48 cells while they fit; then the
+-- current tab keeps 12 and the others shrink, then show their number alone;
+-- then only the tabs around the current one are drawn, "<" and ">" standing
+-- for the rest. Every tab here has a long title, "+1" and a blocked agent.
+local function space_tabs() return vim.tbl_filter(function(t) return vim.t[t].mux_dir == vim.t.mux_dir end, api.nvim_list_tabpages()) end
+local function drawn() -- the whole line but its fill: display width and text
+  local out = api.nvim_eval_statusline((Mux.tabline():gsub("%%=", "")), { use_tabline = true, maxwidth = 1000 })
   return out.width, out.str
 end
+local titles = 0
 local function grow(n)
-  while tab_count() < n do
-    Mux.tab()
-    local long = Mux.agent("long" .. tab_count(), { "sleep", "1017" })
-    vim.b[long].term_title = "Refactor the entire billing pipeline end to end " .. tab_count()
+  while #space_tabs() < n do Mux.tab() end
+  for _, tab in ipairs(space_tabs()) do
+    if not vim.t[tab].dressed then
+      api.nvim_set_current_tabpage(tab)
+      local waiting = Mux.agent("waiting", { "sleep", "1019" })
+      local long = Mux.agent("long", { "sleep", "1017" })
+      titles = titles + 1
+      vim.b[long].term_title = "Refactor the entire billing pipeline end to end " .. titles
+      Mux.signal(waiting, "blocked")
+      vim.t.dressed = true
+    end
   end
 end
 local saved_columns = vim.o.columns
 for _, n in ipairs({ 2, 4, 12 }) do
   grow(n)
-  assert(tab_count() == n, "tab count " .. tab_count() .. " is not " .. n)
+  local tabs = space_tabs()
+  assert(#tabs == n, "tab count " .. #tabs .. " is not " .. n)
   for _, cols in ipairs({ 80, 200 }) do
     vim.o.columns = cols
-    local width, text = drawn()
-    if n < 12 then
-      assert(width <= cols, n .. " tabs on " .. cols .. " columns draw " .. width .. " cells: " .. Mux.tabline())
-    end
-    local last = vim.split(text, "│", { plain = true })[n]
-    if n == 4 and cols == 200 then
-      assert(last:find(" Refactor the entire billing pipeline…", 1, true), "four tabs on 200 columns still cut the title short: " .. last)
-    end
-    if n == 4 and cols == 80 then
-      assert(last:find(" Refactor th… ", 1, true), "four tabs on 80 columns are not at the 12 cell floor: " .. last)
-    end
-    if n == 12 then
-      assert(last:find("…", 1, true) and fn.strdisplaywidth(last) <= 12 + 8, "twelve tabs do not shrink to 12 cells: " .. last)
+    for _, at in ipairs({ 1, math.floor(n / 2) + 1, n }) do
+      api.nvim_set_current_tabpage(tabs[at])
+      local width, text = drawn()
+      local what = n .. " tabs on " .. cols .. " columns, tab " .. at .. " current: "
+      assert(width <= cols, what .. "draws " .. width .. " cells: " .. text)
+      local seen = api.nvim_eval_statusline(Mux.tabline(), { use_tabline = true, maxwidth = cols }).str
+      assert(seen:find(" " .. at .. " Refactor th[^│<>]*… %+1 ! "), what .. "the current tab is not whole: " .. seen)
+      for _, item in ipairs(vim.split((text:gsub("^<", ""):gsub(">$", "")), "│", { plain = true })) do
+        assert(item:find("^ %d+ .*%+1 ! $"), what .. "a tab lost its +1 or its mark: " .. text)
+      end
+      if n == 4 and cols == 200 then
+        assert(select(2, text:gsub(" Refactor the entire billing pipeline", "")) == 4, what .. "the titles are cut short: " .. text)
+      end
+      if n == 4 and cols == 80 then
+        assert(select(2, text:gsub(" Ref", "")) == 4 and text:find(" " .. at .. " Refactor th… ", 1, true), what .. "the current tab is not at 12 cells with the others shorter: " .. text)
+      end
+      if n == 12 and cols == 80 then
+        local beside = at == 1 and 2 or at - 1
+        assert(select(2, text:gsub("Ref", "")) == 1 and text:find(" " .. beside .. " +1 ! ", 1, true), what .. "the other tabs do not show their number alone: " .. text)
+        assert((text:sub(1, 1) == "<") == (at > 1) and (text:find(">", 1, true) ~= nil) == (at < n), what .. "the tabs left out are not marked: " .. text)
+      end
     end
   end
 end
 vim.o.columns = saved_columns
 ok("tab-labels-take-the-room-the-tabline-has")
+
+-- lazygit that cannot start (not installed, or its directory gone) leaves no
+-- window, buffer or config file behind, and the next toggle starts it.
+local nolg = tmp .. "/nolg"
+fn.mkdir(nolg .. "/.git", "p")
+Mux.open(nolg)
+local function configs() return #fn.glob(fn.fnamemodify(fn.tempname(), ":h") .. "/*.yml", true, true) end
+local wins, bufs, yml = #api.nvim_tabpage_list_wins(0), #api.nvim_list_bufs(), configs()
+local path = vim.env.PATH
+vim.env.PATH = tmp .. "/nothing"
+local survived, why = pcall(Mux.sidebar, "git")
+vim.env.PATH = path
+assert(survived, "a lazygit that cannot start broke the sidebar: " .. tostring(why))
+assert(Mux.git[nolg] == nil and #api.nvim_tabpage_list_wins(0) == wins and #api.nvim_list_bufs() == bufs, "a lazygit that cannot start left its panel behind")
+assert(configs() == yml, "a lazygit that cannot start left its config file behind")
+Mux.sidebar("git")
+lazygit_in(nolg)
+assert(bar_of(nolg) == " GIT", "the next toggle did not start lazygit: " .. tostring(bar_of(nolg)))
+ok("a-lazygit-that-cannot-start-leaves-nothing-and-the-next-toggle-starts-it")
 
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")
