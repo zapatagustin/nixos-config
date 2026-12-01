@@ -611,7 +611,13 @@ if vim.g.mux then
   -- (%$...$ inherits it).
   function M.tabline()
     local parts = {}
-    for i, tab in ipairs(space_tabs(vim.t.mux_dir)) do
+    local tabs = space_tabs(vim.t.mux_dir)
+    -- Each tab gets an equal share of the line after the NAV band (5), less
+    -- what it draws around the label (index, " +N", mark, padding, rule: 11
+    -- at most): 12 to 48 cells. Past about 7 tabs on 200 columns the floor wins
+    -- and the end of the line is clipped by nvim.
+    local max = math.max(12, math.min(48, math.floor((vim.o.columns - 5) / math.max(#tabs, 1)) - 11))
+    for i, tab in ipairs(tabs) do
       local wins, mark = stack_wins(tab), ""
       local src = wins[1]
       for _, win in ipairs(wins) do
@@ -624,7 +630,7 @@ if vim.g.mux then
         end
       end
       local buf = src and api.nvim_win_get_buf(src)
-      local label = buf and buf ~= M.dash and M.label(buf, 22) or ""
+      local label = buf and buf ~= M.dash and M.label(buf, max) or ""
       -- A rule between tabs, so neighbours do not run together.
       parts[#parts + 1] = (i > 1 and "%#MuxRule#│" or "") .. (tab == api.nvim_get_current_tabpage() and "%#TabLineSel#" or "%#TabLine#")
         .. " " .. i .. " " .. (label == "" and "-" or label:gsub("%%", "%%%%")) .. (#wins > 1 and " +" .. #wins - 1 or "") .. mark .. " "

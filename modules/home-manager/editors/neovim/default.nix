@@ -186,8 +186,19 @@ in
             local buf = vim.api.nvim_get_current_buf()
             local s = mux and mux.st[buf]
             if not s then return str end
-            local label = mux.label(buf, 60)
-            local text = s.name .. (label ~= s.name and " · " .. label or "")
+            -- The title gives way to the window: it is cut on the right (Mux.label
+            -- ends it in "…") to what is left after the name and the cursor
+            -- position, which keeps the name and the position on screen.
+            -- The focused window also draws the mode, branch, format and
+            -- progress (about 50 cells), the others only the position.
+            -- (nvim makes the drawn window current while it evaluates the
+            -- statusline: the focused one is g:actual_curwin.)
+            local win = vim.g.statusline_winid
+            win = win and win ~= 0 and win or vim.api.nvim_get_current_win()
+            local rest = win == tonumber(vim.g.actual_curwin) and 50 or 16
+            local room = vim.api.nvim_win_get_width(win) - rest - vim.fn.strdisplaywidth(s.name .. " · ")
+            local label = mux.label(buf, math.max(room, 1))
+            local text = s.name .. (label ~= s.name and room >= 2 and " · " .. label or "")
             return (text:gsub("%%", "%%%%"))
           end
           -- The sidebar panels (lua/mux.lua: filetypes mux and mux-git) get a

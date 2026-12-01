@@ -634,5 +634,47 @@ local ruled = Mux.tabline()
 assert(select(2, ruled:gsub("%%#MuxRule#│", "")) == 1 and ruled:find("^%%#TabLine#"), "tabline: no rule between two tabs: " .. ruled)
 ok("tabs-are-separated-by-a-rule")
 
+-- A tab's label takes the room the tabline has: an equal share of the line
+-- less the NAV band and what a tab draws around it, 12 to 48 cells. 2 and 4
+-- tabs always fit; 12 tabs cannot (their floor alone is wider than 80 or 200
+-- columns), so there the labels sit at the floor and nvim clips the end.
+local function tab_count() return select(2, Mux.tabline():gsub("%%#TabLine[#S]", "")) end
+local function drawn() -- the tab items, before the fill: display width and text
+  local items = Mux.tabline():match("^(.-)%%#TabLineFill#")
+  local out = api.nvim_eval_statusline(items, { use_tabline = true, maxwidth = 1000 })
+  return out.width, out.str
+end
+local function grow(n)
+  while tab_count() < n do
+    Mux.tab()
+    local long = Mux.agent("long" .. tab_count(), { "sleep", "1017" })
+    vim.b[long].term_title = "Refactor the entire billing pipeline end to end " .. tab_count()
+  end
+end
+local saved_columns = vim.o.columns
+for _, n in ipairs({ 2, 4, 12 }) do
+  grow(n)
+  assert(tab_count() == n, "tab count " .. tab_count() .. " is not " .. n)
+  for _, cols in ipairs({ 80, 200 }) do
+    vim.o.columns = cols
+    local width, text = drawn()
+    if n < 12 then
+      assert(width <= cols, n .. " tabs on " .. cols .. " columns draw " .. width .. " cells: " .. Mux.tabline())
+    end
+    local last = vim.split(text, "│", { plain = true })[n]
+    if n == 4 and cols == 200 then
+      assert(last:find(" Refactor the entire billing pipeline…", 1, true), "four tabs on 200 columns still cut the title short: " .. last)
+    end
+    if n == 4 and cols == 80 then
+      assert(last:find(" Refactor th… ", 1, true), "four tabs on 80 columns are not at the 12 cell floor: " .. last)
+    end
+    if n == 12 then
+      assert(last:find("…", 1, true) and fn.strdisplaywidth(last) <= 12 + 8, "twelve tabs do not shrink to 12 cells: " .. last)
+    end
+  end
+end
+vim.o.columns = saved_columns
+ok("tab-labels-take-the-room-the-tabline-has")
+
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")
