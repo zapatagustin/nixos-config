@@ -215,6 +215,7 @@ if vim.g.mux then
       return api.nvim_win_get_width(win) * 10000 + (s.height or 0)
     end
     s.size = size()
+    vim.bo[buf].scrollback = 100000
     fn.jobstart(cmd, {
       term = true,
       cwd = fn.getcwd(-1, 0),
@@ -485,11 +486,16 @@ if vim.g.mux then
       if M.st[buf] and M.st[buf].base == "claude" then return buf end
     end
   end
-  local function claude_new(cmd, env) M.agent("claude", cmd, env) end
+  -- The classic main-screen renderer keeps the transcript in nvim's terminal
+  -- scrollback; the fullscreen one leaves a single screenful to scroll.
+  local function classic(env)
+    return vim.tbl_extend("force", env or {}, { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1" })
+  end
+  local function claude_new(cmd, env) M.agent("claude", cmd, classic(env)) end
   local function claude_open(cmd, env, _, focused)
     local prev = api.nvim_get_current_win()
     local buf = claude_buf()
-    if buf then focus(buf) else M.agent("claude", cmd, env) end
+    if buf then focus(buf) else M.agent("claude", cmd, classic(env)) end
     if focused == false then
       api.nvim_set_current_win(prev)
       if not M.st[api.nvim_get_current_buf()] then vim.cmd("stopinsert") end

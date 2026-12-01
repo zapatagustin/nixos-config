@@ -396,5 +396,16 @@ fn.jobstop(child)
 assert(mode == "n", "a split of an agent's window that shows something else is in mode " .. mode)
 ok("no-insert-mode-in-a-split-that-stops-showing-the-agent")
 
+-- claude started through the provider forces the classic renderer and keeps
+-- the env the plugin passes; the stand-in job reports what it was given. Any
+-- agent terminal keeps 100000 lines of scrollback.
+local envfile = tmp .. "/claude-env"
+Mux.claude.simple_toggle("sh -c 'echo $CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN $KEPT > " .. envfile .. "; sleep 1014'", { KEPT = "yes" })
+wait("the claude stand-in to report its env", function() return fn.filereadable(envfile) == 1 and #fn.readfile(envfile) > 0 end)
+assert(fn.readfile(envfile)[1] == "1 yes", "claude job env forces the classic renderer: " .. fn.readfile(envfile)[1])
+ok("claude-job-env-forces-the-classic-renderer")
+assert(vim.bo[api.nvim_get_current_buf()].scrollback == 100000, "agent terminal scrollback is " .. vim.bo.scrollback)
+ok("agent-terminal-scrollback-is-100000")
+
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")
