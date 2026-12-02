@@ -158,12 +158,16 @@ do
   -- What is taken from a reply before hashing or resolving it: its first
   -- MAX_DIRS directories, none longer than PATH_MAX.
   local MAX_DIRS, PATH_MAX = 64, 4096
+  -- The id of the session at `sock`: `legacy` for nvim-mux.sock.
+  local function id_of(sock)
+    local file = vim.fs.basename(sock)
+    return file == "nvim-mux.sock" and "legacy" or file:match("^nvim%-mux%-(.+)%.sock$")
+  end
   -- The row of the server at `sock` in `state`, from its INFO reply `r`;
   -- nil when it is not a session to show. The reply comes from another
   -- process: a field of the wrong type drops the row.
   local function row(sock, state, r)
-    local file = vim.fs.basename(sock)
-    local id = file == "nvim-mux.sock" and "legacy" or file:match("^nvim%-mux%-(.+)%.sock$")
+    local id = id_of(sock)
     local s = { sock = sock, id = id, name = id:match("^n%.(.+)$") or id }
     if state == "busy" or state == "unreachable" then
       s[state] = true
@@ -231,7 +235,8 @@ do
     local name = Style.clean(s.name)
     name = name .. string.rep(" ", (w or 0) - fn.strdisplaywidth(name)) .. "  "
     local down = s.busy and "busy" or s.unreachable and "unreachable"
-    if down then return name .. down end
+    -- With its id where the name is not it: its pid file and log are named by it.
+    if down then return name .. down .. (s.id ~= s.name and " · " .. s.id or "") end
     local n = s.agents
     local parts = { n == 1 and "1 agent" or n .. " agents" }
     -- The status words of the agents panel (lua/mux.lua).
@@ -241,6 +246,27 @@ do
     if not parts[2] then parts[2] = "idle" end
     if s.stale then parts[#parts + 1] = "old config" end
     return name .. table.concat(parts, " · ")
+  end
+
+  -- The pid of the server at `sock` as its start recorded it in `pidf`, only
+  -- while that process is still the one started for `sock` (as _dev_pid):
+  -- never a pid reused since.
+  local function pid_of(sock, pidf)
+    local f = io.open(pidf)
+    local pid = f and tonumber(f:read("*l") or "")
+    if f then f:close() end
+    local c = pid and io.open("/proc/" .. pid .. "/cmdline")
+    local cmd = c and c:read("*a"):gsub("%z", " ")
+    if c then c:close() end
+    return cmd and cmd:find(" --listen " .. sock .. " ", 1, true) and pid or nil
+  end
+  -- The way back from a server that stays busy or unreachable, never removed
+  -- or replaced here, as _dev_stuck: how to attach anyway or stop it.
+  local function stuck(sock)
+    local log = S.log(id_of(sock))
+    local pidf = (log:gsub("%.log$", ".pid"))
+    return ("\nIf it stays that way, attach anyway: nvim --server %s --remote-ui\nor stop it and its agents: kill %s   (pid file %s, log %s)")
+      :format(sock, pid_of(sock, pidf) or "<pid>", pidf, log)
   end
 
   -- A server that outlived a rebuild runs the config it started with
@@ -269,24 +295,34 @@ do
     local out, _, state = S.call({ sock }, "return Mux and Mux.init", nil, 1000)
     if state[sock] == "foreign" then return vim.notify("sessions: " .. sock .. " belongs to another user, not touched", warn) end
     if state[sock] == "dead" then return vim.notify("sessions: " .. sock .. " does not answer", warn) end
-    if state[sock] == "unreachable" then return vim.notify("sessions: " .. sock .. " is not accepting connections, try again", warn) end
+    if state[sock] == "unreachable" then return vim.notify("sessions: " .. sock .. " is not accepting connections, try again" .. stuck(sock), warn) end
     if state[sock] == "alive" and not checked and not config_ok(sock, out[sock]) then return end
     vim.cmd((vim.g.mux and "connect " or "connect! ") .. fn.fnameescape(sock))
   end
 
   -- One start at a time per socket, shared with `dev` (flock(1) on the same
   -- file, see _dev_start): flock(2) through LuaJIT's FFI, polled so a long
-  -- wait does not freeze this UI. Returns the unlock function, nil on timeout.
-  local function lock(sock)
+  -- wait does not freeze this UI. Returns the unlock function, nil on timeout
+  -- (`ms`, 10 s by default).
+  local function lock(sock, ms)
     local ffi = require("ffi")
     pcall(ffi.cdef, "int flock(int fd, int operation);")
     local fd = uv.fs_open((sock:gsub("%.sock$", ".lock")), "a", 384)
     if not fd then return end
     local LOCK_EX, LOCK_NB = 2, 4
-    if vim.wait(10000, function() return ffi.C.flock(fd, LOCK_EX + LOCK_NB) == 0 end, 20) then
+    local function take() return ffi.C.flock(fd, LOCK_EX + LOCK_NB) == 0 end
+    if take() or vim.wait(ms or 10000, take, 20) then
       return function() uv.fs_close(fd) end
     end
     uv.fs_close(fd)
+  end
+  -- Whether no start of `sock` holds its lock now, as `flock -n` in
+  -- _dev_start: taken and let go at once, never created.
+  local function free(sock)
+    if not uv.fs_stat((sock:gsub("%.sock$", ".lock"))) then return true end
+    local unlock = lock(sock, 0)
+    if unlock then unlock() end
+    return unlock ~= nil
   end
 
   -- Under the lock: a live server at `sock`, started if nothing is there.
@@ -295,22 +331,31 @@ do
     local state = S.state(sock, 1000)
     if state == "alive" then return end
     if state == "foreign" then return sock .. " belongs to another user, not touched" end
-    if state == "busy" then return "server busy, try again (" .. sock .. ")" end
-    if state == "unreachable" then return "server not accepting connections, try again (" .. sock .. ")" end
+    if state == "busy" then return "server busy, try again (" .. sock .. ")" .. stuck(sock) end
+    if state == "unreachable" then return "server not accepting connections, try again (" .. sock .. ")" .. stuck(sock) end
     os.remove(sock)
     local log = S.log(id)
-    local logs = vim.fs.dirname(log)
-    -- Logs name directories and carry what agents print: this user's only.
+    local logs, pidf = vim.fs.dirname(log), (log:gsub("%.log$", ".pid"))
+    -- Logs name directories and carry what agents print: this user's only,
+    -- an existing directory too.
     fn.mkdir(logs, "p", 448)
-    -- The logs and pids of sessions no longer running (nothing listens on
-    -- their socket) go, as in _dev_start.
+    uv.fs_chmod(logs, 448)
+    -- The logs and pids of sessions no longer running go once older than 7
+    -- days, as in _dev_start: a crash's log is its only record. Never while
+    -- their socket listens or a start of theirs holds its lock (it has just
+    -- written them).
     pcall(function()
       for file in vim.fs.dir(logs) do
         local other = file:match("^(.+)%.log$") or file:match("^(.+)%.pid$")
-        if other and not listening(vim.fs.dirname(sock) .. "/nvim-mux-" .. other .. ".sock") then os.remove(logs .. "/" .. file) end
+        local st = other and uv.fs_stat(logs .. "/" .. file)
+        other = other and vim.fs.dirname(sock) .. "/nvim-mux-" .. other .. ".sock"
+        if st and os.time() - st.mtime.sec > 7 * 86400 and not listening(other) and free(other) then
+          os.remove(logs .. "/" .. file)
+        end
       end
     end)
     os.remove(log)
+    os.remove(pidf)
     local out = uv.fs_open(log, "w", 384)
     -- Its own session, output to the log: it outlives this nvim.
     local handle, pid, exited
@@ -325,10 +370,13 @@ do
     if out then uv.fs_close(out) end
     if not handle then return "could not start nvim: " .. tostring(pid) end
     handle:unref()
+    -- Its pid where _dev_start keeps it: the way to stop it (stuck()).
+    fn.writefile({ tostring(pid) }, pidf)
     -- Up to 15 s while it runs (a first start after a rebuild is slow), not
-    -- a moment longer once it has exited.
+    -- a moment longer once it has exited. A starting server takes a moment
+    -- to answer: a shorter probe would mostly read it as busy.
     local deadline = uv.hrtime() + 15e9
-    while S.state(sock, 20) ~= "alive" do
+    while S.state(sock, 100) ~= "alive" do
       if exited then return "server did not start, see " .. log end
       if uv.hrtime() > deadline then
         if not exited then uv.kill(pid, "sigkill") end

@@ -239,6 +239,10 @@ ok("start-screen-rows-are-cut-to-the-window")
 -- The new-session row ends where `dev` from C would: its project's socket,
 -- the space of C open, this terminal attached.
 local sC = S.sock(S.id(C))
+-- Its log directory already there and open to all: tightened.
+local logs = tmp .. "/state/nvim-mux"
+fn.mkdir(logs, "p")
+fn.setfperm(logs, "rwxr-xr-x")
 cmds = {}
 vim.cmd = function(c) cmds[#cmds + 1] = c end
 okk, err = pcall(fn.maparg("3", "n", false, true).callback)
@@ -248,7 +252,6 @@ out = S.call({ sC }, "return vim.t.mux_dir", nil, 1000)
 assert(out[sC] == C and cmds[1] == "connect! " .. fn.fnameescape(sC), "new session: " .. vim.inspect(out) .. vim.inspect(cmds))
 -- Its log and their directory are this user's only.
 local function mode(p) local st = uv.fs_stat(p) return st and bit.band(st.mode, 511) end
-local logs = tmp .. "/state/nvim-mux"
 assert(mode(logs) == 448 and mode(S.log(S.id(C))) == 384, ("new session: log directory %o, log %o"):format(mode(logs) or 0, mode(S.log(S.id(C))) or 0))
 ok("new-session-row-starts-the-project-server-with-its-space")
 
@@ -297,6 +300,12 @@ poll("the listener", function() return uv.fs_stat(sL) ~= nil end)
 for _ = 1, 4 do pcall(fn.sockconnect, "pipe", sL, { rpc = true }) end
 assert(not pcall(fn.sockconnect, "pipe", sL, { rpc = true }), "the listener's backlog is not full")
 fn.writefile({}, tmp .. "/run/nvim-mux-file.sock")
+-- A listener bound where its line of /proc/net/unix ends like a listening
+-- line of the stale `dead` socket: that one still does not listen.
+local forged = tmp .. "/f 00010000 0001 01 1 " .. dead
+fn.mkdir(vim.fs.dirname(forged), "p")
+local forger = fn.jobstart({ "zsh", "-fc", 'zmodload zsh/net/socket zsh/zselect && zsocket -l -- "$1" && zselect -t 6000', "_", forged })
+poll("the forger", function() return vim.tbl_contains(fn.readfile("/proc/net/unix"), function(l) return vim.endswith(l, " " .. forged) end, { predicate = true }) end)
 local cases = {
   { sA, "alive" }, { sD, "busy" }, { sL, "unreachable" }, { dead, "dead" }, { tmp .. "/run/nvim-mux-none.sock", "dead" },
   { tmp .. "/run/nvim-mux-file.sock", "dead" }, { vim.v.progpath, "foreign" },
@@ -307,25 +316,37 @@ for _, c in ipairs(cases) do
   assert(zstate == c[2] and lstate == c[2], c[1] .. ": expected " .. c[2] .. ", shell " .. zstate .. ", lua " .. lstate)
 end
 os.remove(tmp .. "/run/nvim-mux-file.sock")
+fn.jobstop(forger)
 ok("lua-and-shell-tell-alive-busy-unreachable-dead-and-foreign-apart")
 
 -- Without /proc/net/unix nobody can tell a refused socket has no listener:
--- neither side calls it stale.
+-- neither side calls it stale. The shell's own function, on a missing table.
 local real_open = io.open
 io.open = function(p, ...) if p == "/proc/net/unix" then return nil, "denied" end return real_open(p, ...) end
 local closed = S.state(dead, 500)
 io.open = real_open
-local _, zclosed = zsh('_dev_net_unix=/nonexistent; _dev_state "$1"', dead)
+local _, zclosed = zsh('p=/proc/net/unix; functions[_dev_listening]=${functions[_dev_listening]//$p//nonexistent}; [[ $functions[_dev_listening] == */nonexistent* ]] && _dev_state "$1"', dead)
 assert(closed == "unreachable" and zclosed == "unreachable", "refused without /proc/net/unix: shell " .. zclosed .. ", lua " .. closed)
 ok("without-proc-net-unix-a-refused-socket-is-not-stale")
 
 -- Busy is not dead: neither `dev` nor the new-session row removes a busy
--- server's socket or starts a second server on it.
+-- server's socket or starts a second server on it. Both name the way back:
+-- attach anyway or stop it, with its pid only while the pid file names that
+-- server (not this nvim, which does not listen there).
 local before_ino = ino(sD)
-local code, _, zerr = zsh('cd "$1" && dev', D)
-assert(code ~= 0 and zerr:find("server busy, try again", 1, true), "dev on a busy server: " .. code .. " " .. zerr)
-notes = {}
-assert(#cmds_of(S.new, D) == 0 and has(notes, "server busy, try again"), "new session on a busy server: " .. vim.inspect(notes))
+local pidD = (S.log(S.id(D)):gsub("%.log$", ".pid"))
+local function way_back(text, pid)
+  return text:find("attach anyway: nvim --server " .. sD .. " --remote-ui", 1, true)
+    and text:find("kill " .. pid .. "   (pid file " .. pidD .. ", log " .. S.log(S.id(D)) .. ")", 1, true)
+end
+for _, pid in ipairs({ uv.os_getpid(), fn.jobpid(busy[1]) }) do
+  fn.writefile({ tostring(pid) }, pidD)
+  local shown = pid == uv.os_getpid() and "<pid>" or tostring(pid)
+  local code, _, zerr = zsh('cd "$1" && dev', D)
+  assert(code ~= 0 and zerr:find("server busy, try again", 1, true) and way_back(zerr, shown), "dev on a busy server: " .. code .. " " .. zerr)
+  notes = {}
+  assert(#cmds_of(S.new, D) == 0 and has(notes, "server busy, try again") and way_back(notes[1], shown), "new session on a busy server: " .. vim.inspect(notes))
+end
 assert(ino(sD) == before_ino and uv.kill(fn.jobpid(busy[1]), 0), "the busy server's socket was replaced")
 ok("a-busy-server-is-never-replaced")
 
@@ -365,7 +386,8 @@ local elapsed = (uv.hrtime() - t0) / 1e6
 S.list_ms, S.id = 200, real_id
 local texts = vim.tbl_map(function(s) return S.text(s, 0) end, list)
 assert(elapsed < 2000, "the list took " .. elapsed .. " ms with three busy servers and a deadline of 1000")
-assert(has(texts, S.id(D) .. "  busy") and has(texts, "lis  unreachable"), "busy and unreachable rows: " .. vim.inspect(texts))
+-- With the id where the name is not it.
+assert(vim.tbl_contains(texts, S.id(D) .. "  busy") and vim.tbl_contains(texts, "lis  unreachable · n.lis"), "busy and unreachable rows: " .. vim.inspect(texts))
 for _, d in ipairs(resolved) do
   assert(#d <= 4096 and not (d:match("^/d(%d+)$") and tonumber(d:match("^/d(%d+)$")) > 64), "a directory past the reply's limits was resolved: " .. d:sub(1, 40))
 end
@@ -377,7 +399,8 @@ assert(cmds_of(S.attach, sD)[1] == "connect! " .. fn.fnameescape(sD), "attach to
 -- A server that refuses the connection is listed but never attached: a
 -- failed :connect would end this nvim.
 notes = {}
-assert(#cmds_of(S.attach, sL) == 0 and has(notes, "not accepting connections"), "attach to an unreachable server: " .. vim.inspect(cmds) .. vim.inspect(notes))
+assert(#cmds_of(S.attach, sL) == 0 and has(notes, "not accepting connections") and has(notes, "attach anyway: nvim --server " .. sL .. " --remote-ui")
+  and has(notes, "kill <pid>   (pid file " .. S.log("n.lis"):gsub("%.log$", ".pid") .. ", log " .. S.log("n.lis") .. ")"), "attach to an unreachable server: " .. vim.inspect(cmds) .. vim.inspect(notes))
 assert(cmds_of(S.attach, sG)[1] == "connect! " .. fn.fnameescape(sG), "attach to the legacy server: " .. vim.inspect(cmds))
 local asked, answer = 0, 2
 local real_confirm = fn.confirm
@@ -441,7 +464,13 @@ local H = tmp .. "/slow"
 fn.mkdir(H, "p")
 vim.env.SLOW_START = "1"
 notes = {}
-assert(cmds_of(S.new, H)[1] == "connect! " .. fn.fnameescape(S.sock(S.id(H))), "slow start: " .. vim.inspect(notes))
+-- Probed for long enough to answer while it starts.
+local real_state, probes = S.state, {}
+S.state = function(sock, ms) probes[#probes + 1] = ms return real_state(sock, ms) end
+local slow_cmds = cmds_of(S.new, H)
+S.state = real_state
+assert(slow_cmds[1] == "connect! " .. fn.fnameescape(S.sock(S.id(H))), "slow start: " .. vim.inspect(notes))
+assert(#probes > 1 and math.min(unpack(probes)) >= 100, "a starting server probed for less than 100 ms: " .. math.min(unpack(probes)))
 vim.env.SLOW_START = nil
 ok("a-failed-start-names-its-log-and-leaves-nothing-running")
 
@@ -455,8 +484,8 @@ local function dev_in(dir, input)
   return r.code, r.stdout, r.stderr
 end
 local sR = S.sock(S.id(G))
--- The shell creates the log directory itself here: as this user's only.
-fn.delete(logs, "rf")
+-- The shell tightens a log directory open to all, as this user's only.
+fn.setfperm(logs, "rwxr-xr-x")
 local rc, sout, serr = dev_in(G)
 assert(rc == 0 and sout == "UI " .. sR .. "\n" and not serr:find("old config", 1, true), "dev in a new project: " .. rc .. " " .. sout .. serr)
 assert(mode(logs) == 448 and mode(S.log(S.id(G))) == 384, ("dev: log directory %o, log %o"):format(mode(logs) or 0, mode(S.log(S.id(G))) or 0))
@@ -470,20 +499,34 @@ assert(#cmds_of(S.new, G) == 0 and has(notes, "no space for") and has(notes, "no
 ok("dev-against-a-real-server")
 
 -- A start, from either side, prunes the logs and pids of sessions no
--- longer running and keeps those of live ones.
+-- longer running once older than 7 days, and keeps those of a live session,
+-- younger ones (a crash's only record) and those of a session whose start
+-- holds its lock (it has just written them).
 local live_log = S.log(S.id(A))
+local function pidfile(id) return (S.log(id):gsub("%.log$", ".pid")) end
+local held = (S.sock("n.held"):gsub("%.sock$", ".lock"))
+local holder2 = fn.jobstart({ "flock", "-o", held, "sleep", "60" })
+poll("the held start lock", function() return vim.system({ "flock", "-n", held, "true" }):wait().code ~= 0 end)
+local week = os.time() - 8 * 86400
 for _, side in ipairs({ "lua", "shell" }) do
   local P = tmp .. "/prune-" .. side
   fn.mkdir(P, "p")
-  for _, f in ipairs({ S.log("n.gone"), S.log("n.gone"):gsub("%.log$", ".pid"), live_log }) do fn.writefile({}, f) end
+  for _, f in ipairs({ S.log("n.gone"), pidfile("n.gone"), S.log("n.held"), pidfile("n.held"), live_log }) do
+    fn.writefile({}, f)
+    assert(uv.fs_utime(f, week, week), "utime " .. f)
+  end
+  fn.writefile({}, S.log("n.young"))
   if side == "lua" then
     assert(cmds_of(S.new, P)[1], "lua start for the prune: " .. vim.inspect(notes))
   else
     assert(dev_in(P) == 0, "shell start for the prune")
   end
-  assert(fn.filereadable(S.log("n.gone")) == 0 and fn.filereadable((S.log("n.gone"):gsub("%.log$", ".pid"))) == 0, side .. ": a stopped session's log or pid was kept")
+  assert(fn.filereadable(S.log("n.gone")) == 0 and fn.filereadable(pidfile("n.gone")) == 0, side .. ": a stopped session's log or pid was kept")
   assert(fn.filereadable(live_log) == 1 and fn.filereadable(S.log(S.id(P))) == 1, side .. ": a live session's log was pruned")
+  assert(fn.filereadable(S.log("n.young")) == 1, side .. ": a log younger than 7 days was pruned")
+  assert(fn.filereadable(S.log("n.held")) == 1 and fn.filereadable(pidfile("n.held")) == 1, side .. ": the log or pid of a start under way was pruned")
 end
+fn.jobstop(holder2)
 ok("a-start-prunes-logs-of-stopped-sessions")
 
 -- A socket path over 107 characters fails silently: refused before.

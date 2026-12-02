@@ -5,7 +5,8 @@
 # that: S.dead (refused, as a stale socket), S.busy (takes the connection, never
 # answers), S.initbusy (answers all but the Mux.init probe); in $T: fail-start
 # (dies at once), slow-start (listens after 0.3 s), slower-start (after 5.5 s),
-# hang-start (listens, never answers, stays 20 s).
+# hang-start (listens, never answers, stays 20 s), stay-start (stays 30 s after
+# listening, as a server does).
 emulate -L zsh
 
 src=${1:-${0:A:h}/dev.zsh}
@@ -30,7 +31,8 @@ case "$1" in
     rm -f "$1.dead" "$1.busy" # a new server, not the one that was there
     zsh -fc 'zmodload zsh/net/socket && zsocket -l -- "$1"' _ "$1"
     echo "LISTEN $1" >> "$LOG"
-    [ -e "$T/hang-start" ] && { : > "$1.busy"; sleep 20; } ;;
+    [ -e "$T/hang-start" ] && { : > "$1.busy"; sleep 20; }
+    [ -e "$T/stay-start" ] && sleep 30 ;;
   --server)
     s=$2
     if [ ! -S "$s" ] || [ -e "$s.dead" ]; then
@@ -244,6 +246,24 @@ kill -INT -$ish
 lock=${s1%.sock}.lock held=1
 for i in {1..100}; do flock -n $lock true && { held=0; break }; zselect -t 2; done
 expect "interrupted start: the lock is free at once, the shell still runs" eval '[ $held -eq 0 ] && kill -0 $ish'
+exec {w}>&-; wait $ish; rm -f $T/in
+
+# a start interrupted before its server answers stops that server: a retry
+# finds nothing there and leaves exactly one server for the socket
+# The pids of the processes started as the server of socket $1.
+servers() { local p c; for p in /proc/<->(N); do c=$(<$p/cmdline) 2>/dev/null; [[ ${c//$'\0'/ } == *" --listen $1 "* ]] && print ${p:t}; done }
+reset; : > $T/slower-start; : > $T/stay-start; : > $LOG; mkfifo $T/in
+setsid zsh -fi <$T/in >$T/iout 2>&1 & ish=$!
+exec {w}>$T/in
+print -ru $w "source ${(q)src}; cd $T/repo1 && dev"
+first=
+for i in {1..250}; do first=$(_dev_pid $s1 ${log%.log}.pid) && break; zselect -t 2; done
+kill -INT -$ish
+for i in {1..100}; do [[ -n $first ]] && gone $first && break; zselect -t 2; done
+rm $T/slower-start
+run $T/repo1
+expect "interrupted start: its server stopped, a retry runs exactly one" eval '[ -n "$first" ] && gone $first && [ $rc -eq 0 -a "$(servers $s1 | wc -l)" = 1 ]'
+kill $(servers $s1) 2>/dev/null
 exec {w}>&-; wait $ish; rm -f $T/in
 
 # path length

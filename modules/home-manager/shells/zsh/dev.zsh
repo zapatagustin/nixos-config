@@ -62,15 +62,35 @@ _dev_call() {
 
 # Whether a process listens on socket path $1: a line of /proc/net/unix with the
 # listening flag (__SO_ACCEPTCON), type stream, state unconnected and that path.
-# Unreadable, it may: never call a socket stale without proof. _dev_net_unix
-# stands in for the table in check-sessions.lua.
+# Unreadable, it may: never call a socket stale without proof. Matched from the
+# start of the line, as in lua/sessions.lua: a socket bound at a path that looks
+# like the end of such a line must not pass for one.
 _dev_listening() {
+  setopt localoptions extendedglob
   local l table
-  table=$(<${_dev_net_unix:-/proc/net/unix}) 2>/dev/null || return 0
+  table=$(</proc/net/unix) 2>/dev/null || return 0
   for l in "${(@f)table}"; do
-    [[ "$l" == *' 00010000 0001 01 '<->" $1" ]] && return 0
+    [[ "$l" == [[:xdigit:]]##': '[[:xdigit:]]##' '[[:xdigit:]]##' 00010000 0001 01 '<->" $1" ]] && return 0
   done
   return 1
+}
+
+# The pid of the server at SOCK as its start recorded it in PIDFILE
+# (`_dev_pid SOCK PIDFILE`), only while that process is still the one started
+# for SOCK: never a pid reused since.
+_dev_pid() {
+  local pid
+  pid=$(<"$2") 2>/dev/null
+  [[ $pid == <-> && "$(tr '\0' ' ' 2>/dev/null </proc/$pid/cmdline)" == *" --listen $1 "* ]] && print -r -- "$pid"
+}
+
+# The way back from a server that stays busy or unreachable, which `dev` never
+# removes or replaces (`_dev_stuck SOCK PIDFILE LOG`): stuck() in lua/sessions.lua.
+_dev_stuck() {
+  local pid
+  pid=$(_dev_pid "$1" "$2") || pid='<pid>'
+  print -r -- "     If it stays that way, attach anyway: nvim --server $1 --remote-ui" >&2
+  print -r -- "     or stop it and its agents: kill $pid   (pid file $2, log $3)" >&2
 }
 
 # What is at SOCK: alive (it answers), busy (it takes the connection but does not
@@ -114,7 +134,9 @@ _dev_project_id() {
 # the lock for its lifetime. A subshell, so the lock goes with it on every exit,
 # Ctrl-C included: the interactive shell never holds it.
 _dev_start() (
-  local sock=$1 id=$2 fd rc=0
+  local sock=$1 id=$2 fd rc=0 log pidf
+  log=$(_dev_log "$id")
+  pidf=${log%.log}.pid
   exec {fd}>>"${sock%.sock}.lock" || return 1
   if ! flock -w 10 $fd; then
     print -r -- "dev: another start of $sock is under way, try again" >&2
@@ -122,18 +144,22 @@ _dev_start() (
   fi
   case $(_dev_state "$sock") in
     foreign) print -r -- "dev: $sock belongs to another user, not touched" >&2; rc=1 ;;
-    busy) print -r -- "dev: server busy, try again ($sock)" >&2; rc=1 ;;
-    unreachable) print -r -- "dev: server not accepting connections, try again ($sock)" >&2; rc=1 ;;
+    busy) print -r -- "dev: server busy, try again ($sock)" >&2; _dev_stuck "$sock" "$pidf" "$log"; rc=1 ;;
+    unreachable) print -r -- "dev: server not accepting connections, try again ($sock)" >&2; _dev_stuck "$sock" "$pidf" "$log"; rc=1 ;;
     dead)
-      local log pidf f
-      log=$(_dev_log "$id")
-      pidf=${log%.log}.pid
-      # Logs name directories and carry what agents print: this user's only.
-      mkdir -p -m 700 -- "${log:h}"
-      # The logs and pids of sessions no longer running (nothing listens on
-      # their socket) go.
-      for f in "${log:h}"/*.(log|pid)(N); do
-        _dev_listening "${sock:h}/nvim-mux-${f:t:r}.sock" || rm -f -- "$f"
+      local f other
+      # Logs name directories and carry what agents print: this user's only,
+      # an existing directory too.
+      mkdir -p -m 700 -- "${log:h}" && chmod 700 -- "${log:h}"
+      # The logs and pids of sessions no longer running go once older than 7
+      # days (mm+10080: 7 days in minutes, as lua/sessions.lua): a crash's
+      # log is its only record. Never while their socket listens or a start of
+      # theirs holds its lock (it has just written them).
+      for f in "${log:h}"/*.(log|pid)(N.mm+10080); do
+        other=${sock:h}/nvim-mux-${f:t:r}
+        _dev_listening "$other.sock" && continue
+        [[ -e "$other.lock" ]] && ! flock -n "$other.lock" true && continue
+        rm -f -- "$f"
       done
       rm -f -- "$sock" "$pidf"
       : >"$log" && chmod 600 -- "$log"
@@ -142,6 +168,10 @@ _dev_start() (
       setsid -f sh -c 'echo $$ >"$0"; exec nvim --headless --listen "$1" --cmd "let g:mux = 1"' \
         "$pidf" "$sock" >>"$log" 2>&1 </dev/null {fd}>&-
       zmodload zsh/datetime zsh/zselect
+      # Ctrl-C, TERM or a closed terminal during the wait stops the server this
+      # call started, as long as it has never answered: the next `dev` would
+      # find no socket and start a second one on the same path.
+      trap 'pid=$(_dev_pid "$sock" "$pidf") && kill -KILL $pid; exit 1' INT TERM HUP
       # Up to 15 s while it runs (a first start after a rebuild is slow), not
       # a moment longer once it has exited.
       local end=$(( EPOCHREALTIME + 15 )) pid=
@@ -155,14 +185,15 @@ _dev_start() (
         fi
         if (( EPOCHREALTIME > end )); then
           # Only the process that sh became, never a pid reused since.
-          [[ -n "$pid" && "$(tr '\0' ' ' </proc/$pid/cmdline 2>/dev/null)" == *" --listen $sock "* ]] && kill -KILL $pid
+          pid=$(_dev_pid "$sock" "$pidf") && kill -KILL $pid
           print -r -- "dev: server did not start, see $log" >&2
           rc=1
           break
         fi
         # zselect -t 2: 20 ms without forking a sleep.
         zselect -t 2
-      done ;;
+      done
+      trap - INT TERM HUP ;;
   esac
   return rc
 )
