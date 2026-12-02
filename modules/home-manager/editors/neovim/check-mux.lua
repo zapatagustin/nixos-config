@@ -761,5 +761,31 @@ end
 Mux.nav, vim.o.columns = false, saved_columns
 ok("the-current-tab-is-whole-down-to-30-columns")
 
+-- claudecode.nvim reports the current buffer as the file the user is in. It
+-- skips only its own terminal, so none of the others (agents, the panel,
+-- lazygit) may reach it: a stub of its selection module records the calls.
+local seen = {}
+local sel = {}
+for _, f in ipairs({ "update_selection", "flush_visual_selection", "handle_selection_demotion" }) do
+  sel[f] = function() seen[#seen + 1] = f .. ":" .. api.nvim_buf_get_name(api.nvim_get_current_buf()) end
+end
+sel._cancel_demotion_timer = function() end
+Mux.guard_selection(sel)
+local mux_bufs, lg = { Mux.side }, api.nvim_create_buf(false, true)
+vim.b[lg].mux_git = true
+mux_bufs[2] = lg
+for buf in pairs(Mux.st) do mux_bufs[#mux_bufs + 1] = buf end
+assert(#mux_bufs > 4, "too few agents to check the selection guard: " .. #mux_bufs)
+for _, buf in ipairs(mux_bufs) do
+  api.nvim_set_current_buf(buf)
+  for f in pairs(sel) do if f ~= "_cancel_demotion_timer" then sel[f]() end end
+end
+assert(#seen == 0, "an agent, the panel or lazygit reached claude as the current file: " .. table.concat(seen, ", ", 1, math.min(#seen, 3)))
+local plain = api.nvim_create_buf(true, false)
+api.nvim_set_current_buf(plain)
+sel.update_selection()
+assert(#seen == 1, "a real file buffer is no longer reported to claude")
+ok("claude-is-not-told-an-agent-or-panel-is-the-current-file")
+
 io.stdout:write("all checks passed\n")
 vim.cmd("qa!")

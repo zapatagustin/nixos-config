@@ -429,6 +429,8 @@ in
               },
             },
           })
+          -- Agents and the sidebar are not "the file you are in" (lua/mux.lua).
+          if Mux then Mux.guard_selection(require("claudecode.selection")) end
         '';
       }
 
