@@ -278,5 +278,12 @@ run $T/plain; run $T/plain
 fds_clean() { [[ -s $FDLOG ]] && ! grep -qv '^FD /dev/null ' $FDLOG && ! grep -q " $T/tty\$" $FDLOG }
 expect "every client: stdin /dev/null, stderr not the caller's" fds_clean
 
+# The kernel pads the inode to 5 columns: a listening socket with a small one
+# is still listening. The table is the optional second argument.
+pad=$T/unix-padded
+print -r -- "0000000000000000: 00000002 00000000 00010000 0001 01   123 /x/s.sock" >$pad
+expect "padded inode: listening" _dev_listening /x/s.sock $pad
+expect "padded inode: another path does not match" eval '! _dev_listening /x/other.sock $pad'
+
 (( fail )) && { print "check-dev: FAILED"; exit 1 }
 print "check-dev: all ok"

@@ -68,7 +68,7 @@ do
     local f = io.open("/proc/net/unix")
     if not f then return true end
     for line in f:lines() do
-      local flags, kind, st, path = line:match("^%x+: %x+ %x+ (%x+) (%x+) (%x+) %d+ (.*)$")
+      local flags, kind, st, path = line:match("^%x+: %x+ %x+ (%x+) (%x+) (%x+) +%d+ (.*)$")
       if path == sock and flags == "00010000" and kind == "0001" and st == "01" then
         f:close()
         return true

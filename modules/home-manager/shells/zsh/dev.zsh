@@ -68,9 +68,10 @@ _dev_call() {
 _dev_listening() {
   setopt localoptions extendedglob
   local l table
-  table=$(</proc/net/unix) 2>/dev/null || return 0
+  # $2: the table to read, for the checks only (a path, never an environment variable).
+  table=$(<${2:-/proc/net/unix}) 2>/dev/null || return 0
   for l in "${(@f)table}"; do
-    [[ "$l" == [[:xdigit:]]##': '[[:xdigit:]]##' '[[:xdigit:]]##' 00010000 0001 01 '<->" $1" ]] && return 0
+    [[ "$l" == [[:xdigit:]]##': '[[:xdigit:]]##' '[[:xdigit:]]##' 00010000 0001 01'' '##<->" $1" ]] && return 0
   done
   return 1
 }

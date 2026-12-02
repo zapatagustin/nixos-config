@@ -329,6 +329,18 @@ local _, zclosed = zsh('p=/proc/net/unix; functions[_dev_listening]=${functions[
 assert(closed == "unreachable" and zclosed == "unreachable", "refused without /proc/net/unix: shell " .. zclosed .. ", lua " .. closed)
 ok("without-proc-net-unix-a-refused-socket-is-not-stale")
 
+-- The kernel pads the inode to 5 columns (`%5lu`): a listening socket with an
+-- inode below 10000 is still listening, on both sides.
+local padded = tmp .. "/unix-padded"
+fn.writefile({ "0000000000000000: 00000002 00000000 00010000 0001 01   123 " .. dead }, padded)
+io.open = function(p, ...) if p == "/proc/net/unix" then p = padded end return real_open(p, ...) end
+local lpad = S.state(dead, 500)
+io.open = real_open
+local zrc = zsh('_dev_listening "$1" "$2"', dead, padded)
+assert(lpad == "unreachable", "padded inode: lua called a listening socket " .. lpad)
+assert(zrc == 0, "padded inode: shell called a listening socket not listening")
+ok("padded-inode-line-still-reads-as-listening")
+
 -- Busy is not dead: neither `dev` nor the new-session row removes a busy
 -- server's socket or starts a second server on it. Both name the way back:
 -- attach anyway or stop it, with its pid only while the pid file names that
