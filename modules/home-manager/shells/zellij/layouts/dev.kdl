@@ -1,5 +1,5 @@
-// nvim + claude workspace, one tab per repo. Started by the `dev` zsh function
-// (zsh.nix). The tab takes the repo's name. claude panes are spawned from nvim
+// nvim + claude workspace, one tab per repo. Started with
+// `zellij action new-tab --layout dev --cwd $PWD`. The tab takes the repo's name. claude panes are spawned from nvim
 // (<leader>ac, see editors/neovim/default.nix) and land on the right: a single
 // pane at 2 panes, a stack from 3 on. Zellij's shipped half-stacked layout only
 // kicks in at 5 panes, hence the two swap layouts below.

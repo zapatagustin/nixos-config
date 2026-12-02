@@ -33,7 +33,7 @@ let
     input=$(${pkgs.coreutils}/bin/cat)
     printf '%s' "$input" | $jq -e . >/dev/null 2>&1 || exit 0
     project=$(printf '%s' "$input" | $jq -r '(.cwd // "") | split("/") | last // "session"')
-    # Under `vdev` (editors/neovim/lua/mux.lua) this claude runs in the terminal
+    # Under `dev` (editors/neovim/lua/mux.lua) this claude runs in the terminal
     # buffer $MUX_BUF of the editor at $NVIM: flag it there, so the editor shows
     # it and can jump to it. Anywhere else both are unset and this does nothing.
     mux() {

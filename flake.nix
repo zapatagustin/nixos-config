@@ -454,6 +454,37 @@
           echo "ok" > $out
         '';
 
+      # The `dev` zsh launcher (shells/zsh/dev.zsh) against a stub nvim: socket
+      # naming per project and NAME, quoting of the directory, legacy notice.
+      devLauncher = pkgs.runCommand "dev-launcher"
+        { nativeBuildInputs = [ pkgs.zsh pkgs.git pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.util-linux ]; } ''
+        set -o pipefail # tee must not mask the check's exit code
+        zsh ${./modules/home-manager/shells/zsh/check-dev.zsh} ${./modules/home-manager/shells/zsh/dev.zsh} | tee $out
+      '';
+
+      # The dev session list and switcher (editors/neovim/lua/sessions.lua) against
+      # real headless servers, and its socket naming pinned to dev.zsh's.
+      nvimSessions = pkgs.runCommand "nvim-sessions"
+        { nativeBuildInputs = [ pkgs.neovim-unwrapped pkgs.zsh pkgs.git pkgs.util-linux ]; } ''
+        set -o pipefail # tee must not mask the check's exit code
+        nvim --headless -u NONE -l ${./modules/home-manager/editors/neovim/check-sessions.lua} \
+          ${./modules/home-manager/editors/neovim/lua} ${./modules/home-manager/shells/zsh/dev.zsh} 2>&1 | tee $out
+      '';
+
+      # The multiplexer (editors/neovim/lua/mux.lua): spaces, agents, panels,
+      # tabline and a lazygit stand-in, against real terminal jobs. The check
+      # loads lua/ beside it, so the whole directory goes to the store.
+      nvimMux = pkgs.runCommand "nvim-mux"
+        { nativeBuildInputs = [ pkgs.neovim-unwrapped ]; } ''
+        # A runtime dir, as `dev` has (it refuses to start without one). Without
+        # it nvim 0.12.6 aborts at the check's final :qa! (free() in closedir,
+        # under ml_close_all) after every assertion passed.
+        export XDG_RUNTIME_DIR=$TMPDIR/run
+        mkdir -m 700 $XDG_RUNTIME_DIR
+        set -o pipefail # tee must not mask the check's exit code
+        nvim --headless -u NONE -l ${./modules/home-manager/editors/neovim}/check-mux.lua 2>&1 | tee $out
+      '';
+
       # The which-key 'langmap' fix in editors/neovim/default.nix overrides two
       # which-key internals; a plugin update can break it. Runs the BUILT nvim config
       # (real which-key, real langmap) in a child nvim fed keys over RPC, no pty.
@@ -534,6 +565,9 @@
         brightness-exponent-thinkpad = brightnessExponent "thinkpad";
         nvim-which-key-langmap = nvimWhichKeyLangmap;
         repo-lint = repoLint;
+        dev-launcher = devLauncher;
+        nvim-sessions = nvimSessions;
+        nvim-mux = nvimMux;
       };
     };
 }
