@@ -765,6 +765,26 @@ if vim.g.mux then
     get_active_bufnr = claude_buf,
   }
 
+  -- claudecode.nvim reports the current buffer's name as "the file you are in"
+  -- unless it is its own terminal: it skips a "term://...claude" name (agents
+  -- are renamed, so never) and the one buffer get_active_bufnr answers (the
+  -- first claude of this tab's stack). Any other agent ("claude 3 org", omp)
+  -- or the sidebar's panel and lazygit would reach every claude as the file
+  -- being edited. Called from default.nix with its selection module.
+  -- ecomono: wraps the module's three entry points (update, flush, demotion);
+  -- a new one in the plugin would slip through. Upgrade: a plugin option for
+  -- buffers to ignore.
+  function M.guard_selection(sel)
+    for _, name in ipairs({ "update_selection", "flush_visual_selection", "handle_selection_demotion" }) do
+      local orig = sel[name]
+      sel[name] = function(...)
+        local buf = api.nvim_get_current_buf()
+        if not (M.st[buf] or is_panel(buf)) then return orig(...) end
+        sel._cancel_demotion_timer() -- as the plugin does for its own terminal
+      end
+    end
+  end
+
   -- Visiting an agent marks it seen and, unless you are only passing over it
   -- while navigating, types into it. Typing starts later, and only if the
   -- agent is still there: the file tree splits an agent's window and then
