@@ -21,12 +21,12 @@ let
     };
   };
 
-  # Desktop toast from Claude Code's Stop and Notification hooks, so a session
-  # says when it is done or needs input instead of being polled. Reads the hook's
-  # JSON on stdin. Stop fires at every turn end; `background_tasks` is non-empty
-  # when the turn only paused for background work. That case gets a low-urgency
-  # toast rather than silence, so nothing is lost if the field's meaning shifts.
-  # Malformed input sends nothing.
+  # Claude Code's Stop and Notification hooks. Notification sends a desktop
+  # toast, so a session says when it needs input instead of being polled. Stop
+  # sends no toast: it only flags the finished turn in the editor (mux, below).
+  # Reads the hook's JSON on stdin. Stop fires at every turn end;
+  # `background_tasks` is non-empty when the turn only paused for background
+  # work, and that case is not flagged as done. Malformed input sends nothing.
   claudeNotify = pkgs.writeShellScript "claude-notify" ''
     jq=${pkgs.jq}/bin/jq
     send=${pkgs.libnotify}/bin/notify-send
@@ -46,9 +46,6 @@ let
         pending=$(printf '%s' "$input" | $jq -r '(.background_tasks // []) | length')
         if [ "$pending" = 0 ]; then
           mux done
-          $send -a "Claude Code" "Claude · $project" "Turn finished"
-        else
-          $send -a "Claude Code" -u low "Claude · $project" "Waiting on $pending background task(s)"
         fi ;;
       notification)
         message=$(printf '%s' "$input" | $jq -r '.message // "Needs your input"')
@@ -161,8 +158,10 @@ in
   # Notification hook; none exist today, so switch to an upsert by command name if
   # ecomono ever ships one. A failure warns and never stops the switch.
   #
-  # omp needs nothing here: completion.notify and ask.notify are on by default and
-  # call notify-send themselves when the terminal has no notification protocol.
+  # omp needs nothing here: ask.notify is on by default and calls notify-send
+  # itself when the terminal has no notification protocol. completion.notify,
+  # also on by default, is turned off by hand (`omp config set completion.notify
+  # off`) in ~/.omp/agent/config.yml, which this flake does not manage.
   home.activation.claudeNotifyHooks = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     claude_settings="$HOME/.claude/settings.json"
     if [ -f "$claude_settings" ]; then
