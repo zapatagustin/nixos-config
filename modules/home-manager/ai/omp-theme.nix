@@ -115,6 +115,20 @@ in
 {
   home.file.".omp/agent/themes/dither.json".text = builtins.toJSON theme;
 
+  # Standing environment and task rules, loaded as an extra context file beside
+  # AGENTS.md (registered via contextFiles.extra in the activation below). Authored
+  # from the local Qwen3.6 model's observed failures over omp sessions: it ran
+  # Debian/sudo commands on NixOS, never called web_search, fabricated and
+  # mis-decoded values, polled with `sleep` loops, re-cloned repos, and ignored the
+  # user's music preferences. Verified 2026-12-16 that omp loads this file from the
+  # agent dir regardless of cwd (the local model quoted a rule verbatim from an
+  # unrelated working directory).
+  # Scope ceiling: contextFiles.extra is GLOBAL, so these load for every model
+  # including cloud ones, not just llama-local; omp exposes no per-model prompt.
+  # The environment and music rules hold for any model; the weak-model nudges
+  # (verification lists, 15-call stop) are mild noise on stronger models.
+  home.file.".omp/agent/AGENTS.local.md".source = ./omp-local-rules.md;
+
   # Custom provider for the local llama-server (hosts/desktop/default.nix,
   # :8081 because Pi-hole holds :8080, which is the only port omp's llama.cpp
   # auto-discovery probes). Tailnet IP, not loopback: this HM module runs on
@@ -182,5 +196,6 @@ in
     ompSet statusLine.separator block
     ompSet statusLine.showHookStatus false
     ompSet startup.quiet true
+    ompSet contextFiles.extra '["AGENTS.local.md"]'
   '';
 }
