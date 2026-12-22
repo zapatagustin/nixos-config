@@ -128,12 +128,19 @@ in
   # culprit. On chaotic's cachyos 7.3 (LLVM/LTO) the PSP fails loading the SMU
   # fw ("failed to load ucode SMC(0x34)" + AMD-Vi IO_PAGE_FAULT); on stock
   # 6.18 LTS the journal stops right before the SMU step. Stock 7.3
-  # (linuxPackages_latest) initializes the SMU and boots — so this host pins
+  # (linuxPackages_latest) initializes the SMU and boots — so this host pinned
   # it over the shared chaotic linuxPackages_cachyos (default.nix). Also ruled
   # out: wrong root UUID, overdrive, firmware files (byte-identical), early-KMS
   # amdgpu. If a kernel bump regresses this, bisect generations from the
   # systemd-boot menu before touching the config.
-  boot.kernelPackages = lib.mkForce pkgs.linuxPackages_latest;
+  #
+  # HDMI FreeSync (2026-12): stock 7.3.9 marks the Samsung LF27T35 as not VRR
+  # capable because its EDID has no MCCS VCP code; cachyos-gcc 7.4.0 has the same
+  # check, the prebuilt eac-bin 7.3.9 does not. Although it is an LLVM build, it
+  # initializes the SMU and boots here, and vrr_capable reads 1. If a bump
+  # regresses GPU init, fall back to pkgs.linuxPackages_latest (no FreeSync).
+  # It cannot take boot.kernelPatches.
+  boot.kernelPackages = lib.mkForce pkgs.linuxPackages_cachyos-eac-bin;
 
   # Process priorities from CachyOS's rule set (ananicy-cpp runs on the current
   # install). Off in modules/performance for the laptops, on here.
