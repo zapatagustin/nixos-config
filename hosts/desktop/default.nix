@@ -156,6 +156,9 @@ in
   boot.kernel.sysctl = {
     "vm.swappiness" = lib.mkForce 150;
     "vm.max_map_count" = 1048576;
+    # Swap readahead off (kernel default 3 = 8 pages): zram has no seek cost,
+    # so reading neighbours ahead only decompresses pages nobody asked for.
+    "vm.page-cluster" = 0;
   };
 
   services.gaming.enable = true;
@@ -271,8 +274,8 @@ in
   # hard stop: thinking that never closes was eating the whole 8192-token output
   # limit opencode declares, which then compacted and retried forever. 4096 is
   # half of that limit, so the answer always has room after the thinking.
-  # ecomono: if loops persist under the budget, next knob is --presence-penalty
-  # 1.5 (the card's anti-repetition value; costs some coding precision).
+  # The model card's 1.5 presence penalty suppresses repetitive reasoning, at
+  # some cost to coding precision.
   #
   # 0.0.0.0 is safe for a NATIVE service: nixos-fw filters INPUT and only
   # tailscale0 is trusted (same reasoning as navidrome above), so no port is
@@ -280,7 +283,10 @@ in
   # would fail at boot until tailscaled raised the address.
   systemd.services.llama-server = {
     description = "llama.cpp server - Qwen3.6-35B-A3B Uncensored (Vulkan)";
-    wantedBy = [ "multi-user.target" ];
+    # wantedBy disabled until the model should load at boot again: loaded, it
+    # takes up to 13.9G of the 16G of RAM and most of the VRAM away from games.
+    # Start it on demand with `systemctl start llama-server`.
+    # wantedBy = [ "multi-user.target" ];
     unitConfig.ConditionPathExists = [ qwenModel ];
 
     serviceConfig = {
@@ -295,7 +301,7 @@ in
         + " -c 65536 -np 1 --cache-ram 2048 --flash-attn on -t 6"
         + " --fit on --jinja -b 2048 -ub 2048"
         + " --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0"
-        + " --reasoning-budget 4096";
+        + " --presence-penalty 1.5 --reasoning-budget 4096";
       # --mmproj disabled until image input is needed: its 0.9G of VRAM goes
       # to offloaded experts instead. Re-add + " --mmproj ${qwenMmproj}" above,
       # restore qwenMmproj in let and in ConditionPathExists.
