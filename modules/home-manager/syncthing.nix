@@ -1,13 +1,12 @@
-{ config, ... }:
+{ config, hostname, ... }:
 let
-  # Every peer sharing the vault; attr name = syncthing device name. The kdbx
-  # lives on the desktop (CachyOS, github:zapatagustin/cachy-config — syncthing
-  # set up imperatively there); flake hosts and eventually the phone replicate
-  # it. Connections ride Tailscale or LAN, with global discovery/relays as
+  # Every peer sharing the vault; attr name = syncthing device name. Keep the
+  # desktop copy on the data disk; laptops use their home directory.
+  # Connections ride Tailscale or LAN, with global discovery/relays as
   # fallback — the payload is an encrypted kdbx either way.
   peers = {
     desktop = {
-      id = "KVPGLUL-2F77P3A-MK7EWXQ-7ELAK34-XQY72CC-Z2UDK6G-ZZJXTBE-Q3QECA6";
+      id = "XFY3QVN-O6FBCPQ-KBDWMOZ-P3GDMI3-SBSNX6Q-UYK47AM-CKE6MYM-4BWCKQT";
       # Static Tailscale address first so laptops dial the desktop directly
       # from any network; "dynamic" keeps LAN/global discovery as fallback.
       addresses = [ "tcp://desktop.taild4c79d.ts.net:22000" "dynamic" ];
@@ -22,7 +21,7 @@ in
     settings = {
       devices = peers;
       folders.vault = {
-        path = "${config.home.homeDirectory}/vault";
+        path = if hostname == "desktop" then "/mnt/datos/vault" else "${config.home.homeDirectory}/vault";
         devices = builtins.attrNames peers;
       };
       options.urAccepted = -1;
