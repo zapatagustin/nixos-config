@@ -135,7 +135,7 @@ in
   # every host but the server only on desktop (same address as opencode's
   # llama-desktop in ./default.nix). JSON is valid YAML, so toJSON fills models.yml.
   # auth "none": the server sets no key, and omp otherwise demands an apiKey
-  # for custom models. contextWindow mirrors the unit's -c 65536.
+  # for custom models. contextWindow sits below the unit's -c 65536 (see below).
   # Ceiling: a read-only store link, so omp cannot add models to it at runtime.
   home.file.".omp/agent/models.yml".text = builtins.toJSON {
     providers.llama-local = {
@@ -147,7 +147,12 @@ in
           id = "qwen3.6-35b-uncensored";
           name = "Qwen3.6-35B-A3B Uncensored (local)";
           reasoning = true;
-          contextWindow = 65536;
+          # Below the unit's -c 65536 so omp compacts before the single slot
+          # fills: past ~45k tokens each uncached prefill (experts on the CPU,
+          # ~118 tok/s) took 85-95s per turn. maxTokens 8192 matches the
+          # --reasoning-budget 4096 reasoning (half the output limit).
+          contextWindow = 49152;
+          maxTokens = 8192;
         }
       ];
     };
@@ -179,6 +184,11 @@ in
   #     ecomono extension draws its own banner, the wallpaper's engraving
   #     (an inline image when the terminal draws one: kitty, iTerm2, sixel; the PNG
   #     nixos-config builds, handed over in ECOMONO_OMP_BANNER; else a block-glyph cut), as a widget above the editor, taken down at the first prompt.
+  #   composer.predictions / compaction.asyncEnabled false: llama-server
+  #     runs one slot (-np 1), so a background prediction or compaction request
+  #     evicts the main turn's KV cache and forces a full prefill of ~50k tokens;
+  #     the server logged `cancel task` as the requests overlapped.
+  #   defaultThinkingLevel low: less reasoning per turn on the local model.
   home.activation.ompSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ompSet() {
       run ${pkgs.coreutils}/bin/timeout 10 ${inputs.oh-my-pi.packages.${pkgs.stdenv.hostPlatform.system}.omp}/bin/omp \
@@ -197,5 +207,8 @@ in
     ompSet statusLine.showHookStatus false
     ompSet startup.quiet true
     ompSet contextFiles.extra '["AGENTS.local.md"]'
+    ompSet composer.predictions false
+    ompSet compaction.asyncEnabled false
+    ompSet defaultThinkingLevel low
   '';
 }
