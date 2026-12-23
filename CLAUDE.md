@@ -13,6 +13,7 @@ sudo nixos-rebuild switch --flake .#thinkpad  # build + activate
 sudo nixos-rebuild build  --flake .#thinkpad  # build only, no activation
 nh os switch .                                # nh wrapper (installed), nicer build output
 nh os boot .                                  # activate on next boot only
+nix build .#mono_os-iso                       # offline installer ISO (README, "Installer ISO")
 ```
 
 There are no unit tests. Validation is `nix flake check` + a build.
@@ -52,7 +53,7 @@ in the file.
 Import tree, not a flat config. Each `.nix` is imported by its parent — adding a file does nothing until you wire it into the parent's `imports`.
 
 ```
-flake.nix                      # mkHost builds nixosConfigurations.{surface,thinkpad,desktop}
+flake.nix                      # mkHost builds nixosConfigurations.{surface,thinkpad,desktop,mono-os}
   → hosts/${host}/default.nix  # per-host: imports configuration.nix, sets myDesktop.multiMonitor (surface=true)
     → configuration.nix        # users, imports ./hardware-configuration.nix (in repo, git-tracked)
       → default.nix            # ssh, fonts, printing, kernel
@@ -61,6 +62,7 @@ flake.nix                      # mkHost builds nixosConfigurations.{surface,thin
   + home-manager module → modules/home-manager/home.nix
 ```
 
+- **`mono-os`** (`hosts/mono-os`) is not a machine: it is the generic host the `mono_os` installer ISO (`iso.nix`, `install.sh`) puts on new hardware. `mono_os` is only the display name: a host cannot be called that, because NixOS accepts the underscore but systemd drops it at runtime (`monoos`), and `nh` then looks for a flake output that does not exist. Its toplevel is prebuilt into the ISO, so nothing in it may depend on the target: filesystems go by label, and its `hardware-configuration.nix` is hand-written, never regenerated. The ISO is a separate minimal live system.
 - **System modules** live under `modules/` and are wired via `modules/modules.nix` (boot, containers, dev, hardware, networking/wifi, gaming, performance, theme/stylix, wm/hyprland). `secrets/sops.nix` is active (declares SOPS-backed secrets — `secrets.yaml` exists in the repo).
 - **Home Manager** is wired via `flake.nix` (`mkHost`) per host. Its root is `modules/home-manager/home.nix`, which imports `shells/`, `terminals/`, `editors/neovim`, `editors/emacs`, `wm/hyprland`, `ai/`, plus `inputs.ecomono.homeModules.default`. `options.nix` declares `myDesktop.multiMonitor.enable`, read by the hyprland module.
 - **emacs** (`modules/home-manager/editors/emacs`) is Doom Emacs built by the `nix-doom-emacs-unstraightened` home-manager module: `programs.doom-emacs` with `doomDir = ./doom`. Nix resolves doom's whole package set, so there is no straight.el, no `~/.config/emacs/.local`, and **no `doom sync`** — editing `doom/*.el` needs a rebuild. Do not also enable `programs.emacs`; double-wrapping the already-wrapped doom emacs breaks `load-path` non-interactively.
