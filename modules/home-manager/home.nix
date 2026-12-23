@@ -108,6 +108,14 @@
   # `mv ~/.config/zen/profiles.ini{,.bak}` with zen closed is the whole migration.
   programs.zen-browser = {
     enable = true;
+    # KeePassXC autofill: the extension plus the manifest that lets it reach
+    # keepassxc-proxy. Still manual, since keepassxc.ini is app-owned state:
+    # Settings > Browser Integration > enable, then Connect in the extension.
+    nativeMessagingHosts = [ pkgs.keepassxc ];
+    policies.ExtensionSettings."keepassxc-browser@keepassxc.org" = {
+      installation_mode = "normal_installed";
+      install_url = "https://addons.mozilla.org/firefox/downloads/latest/keepassxc-browser/latest.xpi";
+    };
     profiles.default = {
       path = "qu5xpc4r.Default Profile";
       # SearXNG runs on the desktop (CachyOS, github:zapatagustin/cachy-config
