@@ -5,15 +5,21 @@ let
   # in the 2026-10 reinstall, so this is the fresh login's address (2026-10-25).
   tailnetAddress = "100.70.43.27";
 
-  # Local Qwen weights. 18.7G IQ4_XS quant of the 35B-A3B MoE, on the NVMe and
-  # NOT on /mnt/datos: llama-server mmaps the file and 16G of RAM cannot hold the
-  # ~10G of CPU-side experts next to the desktop, so every token page-faults
-  # into the file. From the WD10EZEX HDD that measured 0.27 tok/s (iowait ~40%);
-  # from the NVMe the same config does 23 tok/s and loads in 25s instead of 5min.
-  # /mnt/datos/models/ keeps the cold copy; this path is the one that runs.
-  qwenModel = "/home/${username}/models/qwen3.6-35b-a3b-uncensored-iq4_xs.gguf";
-  # Vision projector from the same HauhauCS repo (the IQ4_XS above is byte-exact
-  # with that repo's file, so the projector matches). Without it llama-server
+  # Local Qwen weights: bartowski's Q3_K_M of OpenUncensored/Qwen4-35B-A3B-Uncensored
+  # (repo bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF, sha256 f9f6ec43...).
+  # 29.7G on disk, ~18G resident: the other 11.5G is the per-layer n-gram table,
+  # which llama.cpp reads from the file on demand. On the NVMe and NOT on
+  # /mnt/datos: llama-server mmaps the file and 16G of RAM cannot hold the
+  # ~10G of CPU-side experts next to the desktop, so tokens page-fault
+  # into the file. From the WD10EZEX HDD the previous Qwen3.6 weights measured
+  # 0.27 tok/s (iowait ~40%); from the NVMe the same config did 23 tok/s and
+  # loaded in 25s instead of 5min.
+  # Rollback: qwen3.6-35b-a3b-uncensored-iq4_xs.gguf is still in the same
+  # directory, with its cold copy in /mnt/datos/models/.
+  qwenModel = "/home/${username}/models/qwen4-35b-a3b-uncensored-q3_k_m.gguf";
+  # Vision projector from the HauhauCS Qwen3.6 repo. It does NOT match the Qwen4
+  # weights above: those need mmproj-OpenUncensored_Qwen4-35B-A3B-Uncensored-f16.gguf
+  # from the bartowski repo (not downloaded). Without a projector llama-server
   # rejects every image part with "image input is not supported", which opencode
   # shows as an error on any message with an attachment. f16 is the only quant
   # published; ~0.9G, loaded next to the LLM.
@@ -23,7 +29,7 @@ in
 {
   imports = [ ../../configuration.nix ];
 
-  # Ryzen 5 5600G + RX 6700 XT (Navi 22) tower, single 1920x1080 HDMI-A-1 monitor.
+  # Ryzen 5 5600G + RX 6700 (Navi 22, 10G) tower, single 1920x1080 HDMI-A-1 monitor.
   # Not a dock host: multiMonitor stays at its default (false).
   home-manager.users.${username} = {
     myDesktop.panelResolution = { width = 1920; height = 1080; };
@@ -250,39 +256,51 @@ in
   };
 
   # Local LLM inference: llama.cpp built with Vulkan, serving the Qwen MoE above
-  # on the RX 6700 XT. The opencode provider "llama-desktop" in
+  # on the RX 6700. The opencode provider "llama-desktop" in
   # modules/home-manager/ai points at this port over the tailnet; its declared
   # 64k context is the -c below, so the two must move together. Port 8081, not
   # llama.cpp's default 8080: Pi-hole runs with --network=host and its admin UI
   # already holds 0.0.0.0:8080 (modules/containers/pihole.nix webPort).
   #
-  # --fit on instead of a hand-tuned -ngl: 18.7G of weights do not fit 10.7G of
+  # --fit on instead of a hand-tuned -ngl: ~18G of weights do not fit 10G of
   # VRAM, so llama.cpp derives the split from what is actually free (attention
   # and embeddings on the GPU, MoE experts streamed from the CPU-side mmap).
   # --cache-ram 2048 keeps the host-side KV cache bounded on a 16G machine.
-  # The mmap is deliberate: it is what lets an 18.7G model run here at all, and
-  # it is why -t 6 (the 5600G's physical cores) matters, not 12.
-  # -b/-ub 2048 (default 512): with experts on the CPU, prompt processing is
+  # The mmap is deliberate: it is what lets a model this size run here at all, and
+  # it is why -t 6 (the 5600G's physical cores) matters, not 12 (measured 13
+  # tok/s at 12 threads against 21 at 6).
+  # -ub 1024 (default 512): with experts on the CPU, prompt processing is
   # bound by how many tokens each pass over the weights covers, so a bigger
   # ubatch cuts the ~80s an agent's 12k-token system prompt cost at 512. It
-  # costs VRAM for compute buffers, which --fit takes back from offloaded layers.
+  # costs VRAM for compute buffers, which --fit takes back from offloaded layers:
+  # that is why it is not 2048. --fit-target 384 (MiB left free, default 1024)
+  # gives the rest to experts. Measured on an 11k-token prompt, prompt/generation
+  # tok/s: 360/18 with -ub 2048 and the default target, 322/21 with these.
+  # The model's own MTP draft head (--spec-type draft-mtp) is left off: +8%
+  # generation for -20% prompt speed, a bad trade for an agent.
   #
   # Sampling is set HERE because opencode sends none (verified through a logging
   # proxy: only model/stream/max_completion_tokens), so llama-server's defaults
-  # (temp 0.8, top-k 40, min-p 0.05) would apply. These are the Qwen3.6 model
-  # card's thinking-mode values for precise coding. --reasoning-budget is the
+  # (temp 0.8, top-k 40, min-p 0.05) would apply. These are the Qwen4 model
+  # card's thinking-mode values. --reasoning-budget is the
   # hard stop: thinking that never closes was eating the whole 8192-token output
   # limit opencode declares, which then compacted and retried forever. 4096 is
   # half of that limit, so the answer always has room after the thinking.
-  # The model card's 1.5 presence penalty suppresses repetitive reasoning, at
-  # some cost to coding precision.
+  # No presence penalty: the Qwen4 card asks for 1.5 only with thinking off.
+  # --reasoning-effort low is the default for clients that send none. In a small
+  # local coding eval it solved 9 of 12 tasks against 2 of 6 for high, whose
+  # thinking mostly ran into the budget above.
+  #
+  # --sleep-idle-seconds unloads the weights after 30 idle minutes and the next
+  # request loads them again: VRAM went from 9754 to 851 MiB and waking took
+  # ~12s, plus a full prefill because the prompt cache goes with them.
   #
   # 0.0.0.0 is safe for a NATIVE service: nixos-fw filters INPUT and only
   # tailscale0 is trusted (same reasoning as navidrome above), so no port is
   # opened and the tailnet is the only way in. Binding ${tailnetAddress} directly
   # would fail at boot until tailscaled raised the address.
   systemd.services.llama-server = {
-    description = "llama.cpp server - Qwen3.6-35B-A3B Uncensored (Vulkan)";
+    description = "llama.cpp server - Qwen4-35B-A3B Uncensored (Vulkan)";
     # wantedBy disabled until the model should load at boot again: loaded, it
     # takes up to 13.9G of the 16G of RAM and most of the VRAM away from games.
     # Start it on demand with `systemctl start llama-server`.
@@ -296,18 +314,19 @@ in
       WorkingDirectory = "/var/lib/llama-server";
       ExecStart =
         "${lib.getExe' pkgs.llama-cpp-vulkan "llama-server"}"
-        + " --model ${qwenModel} --alias qwen3.6-35b-uncensored"
+        + " --model ${qwenModel} --alias qwen4-35b-uncensored"
         + " --host 0.0.0.0 --port 8081"
         + " -c 65536 -np 1 --cache-ram 2048 --flash-attn on -t 6"
-        + " --fit on --jinja -b 2048 -ub 2048"
-        + " --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0"
-        + " --presence-penalty 1.5 --reasoning-budget 4096";
+        + " --fit on --fit-target 384 --jinja -b 2048 -ub 1024"
+        + " --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0"
+        + " --reasoning-effort low --reasoning-budget 4096"
+        + " --sleep-idle-seconds 1800";
       # --mmproj disabled until image input is needed: its 0.9G of VRAM goes
       # to offloaded experts instead. Re-add + " --mmproj ${qwenMmproj}" above,
       # restore qwenMmproj in let and in ConditionPathExists.
       Restart = "on-failure";
       RestartSec = 10;
-      # Loading 18.7G from disk before the first token is not a hang.
+      # Loading ~18G from disk before the first token is not a hang.
       TimeoutStartSec = 600;
 
       NoNewPrivileges = true;

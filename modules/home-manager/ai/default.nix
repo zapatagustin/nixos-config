@@ -130,8 +130,8 @@ in
         npm = "@ai-sdk/openai-compatible";
         name = "llama-server (desktop)";
         options.baseURL = "http://100.70.43.27:8081/v1";
-        models."qwen3.6-35b-uncensored" = {
-          name = "Qwen3.6-35B-A3B Uncensored (desktop)";
+        models."qwen4-35b-uncensored" = {
+          name = "Qwen4-35B-A3B Uncensored (desktop)";
           limit = {
             context = 65536;
             output = 8192;
