@@ -137,20 +137,35 @@ in
   # auth "none": the server sets no key, and omp otherwise demands an apiKey
   # for custom models. contextWindow sits below the unit's -c 65536 (see below).
   # Ceiling: a read-only store link, so omp cannot add models to it at runtime.
+  # type: without it omp probes the server for thinking controls and then sends
+  # only an on/off flag, never the effort level (checked against a stub server).
+  # requiresEffort + reasoningDisableMode make `--thinking off` work: omp's
+  # catalog clamps off to low for Qwen4, and llama-server ignores the
+  # enable_thinking=false omp would send instead (inside chat_template_kwargs it
+  # is a 500: the template rejects it next to the unit's --reasoning-effort low).
+  # reasoning_effort "none" is the off request the server accepts.
   home.file.".omp/agent/models.yml".text = builtins.toJSON {
     providers.llama-local = {
       baseUrl = "http://100.70.43.27:8081/v1";
       api = "openai-completions";
       auth = "none";
+      type = "llama.cpp";
       models = [
         {
-          id = "qwen3.6-35b-uncensored";
-          name = "Qwen3.6-35B-A3B Uncensored (local)";
+          id = "qwen4-35b-uncensored";
+          name = "Qwen4-35B-A3B Uncensored (local)";
           reasoning = true;
+          thinking = {
+            mode = "effort";
+            efforts = [ "low" "high" "xhigh" ];
+            requiresEffort = false;
+          };
+          compat.reasoningDisableMode = "none-effort";
           # Below the unit's -c 65536 so omp compacts before the single slot
           # fills: past ~45k tokens each uncached prefill (experts on the CPU,
-          # ~118 tok/s) took 85-95s per turn. maxTokens 8192 matches the
-          # --reasoning-budget 4096 reasoning (half the output limit).
+          # ~118 tok/s on the previous Qwen3.6 weights) took 85-95s per turn.
+          # maxTokens 8192 matches the --reasoning-budget 4096 reasoning (half
+          # the output limit).
           contextWindow = 49152;
           maxTokens = 8192;
         }
