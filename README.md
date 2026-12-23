@@ -16,6 +16,31 @@ nh os boot                                       # activate on next boot only
 `NH_FLAKE` comes from `flakePath`, which is `~/personal/nixos-config` on surface and
 `~/nixos-config` everywhere else — so `nh` works from any directory.
 
+## Installer ISO (mono_os)
+
+Installs this configuration on a new machine in one step, without a network:
+
+```sh
+nix build .#mono_os-iso    # -> result/iso/mono_os.iso
+```
+
+Copy the file to a Ventoy USB drive, or write it to a drive with `dd`. Boot it in
+UEFI mode with Secure Boot off, choose the disk (it is erased), set the password and
+reboot.
+
+The result is the `mono-os` host (user `mono-os`): the laptop profile without what only works on an
+enrolled machine (sops secrets, wifi profiles, syncthing peers). Its filesystems are
+found by label, so it rebuilds as it is with `nh os switch`. To grow it into a host of
+its own, add `hosts/<name>` and see "Enrolling a new host" below.
+
+`~/nixos-config` on the new machine is a plain copy of the repo. To attach it to git,
+once the machine has an SSH key on GitHub (the shared git config turns https into ssh):
+
+```sh
+git init -b main && git remote add origin git@github.com:zapatagustin/nixos-config.git
+git fetch && git reset origin/main
+```
+
 ## Checks
 
 ```sh

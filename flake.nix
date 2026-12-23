@@ -134,6 +134,8 @@
         surface = mkHost "surface";
         thinkpad = mkHost "thinkpad";
         desktop = mkHost "desktop";
+        # Generic system for new machines, installed by the ISO below.
+        mono-os = mkHost "mono-os";
         # riscv64 NAS on a SpacemiT K1 board, built on the desktop over the
         # tailnet (hosts/host.nix nix.buildMachines). Not mkHost: headless, so
         # no chaotic (x86_64 CachyOS kernel), stylix or home-manager.
@@ -547,6 +549,13 @@
       # The NAS system under qemu-system-riscv64 on the laptop; see
       # hosts/nas/default.nix (virtualisation.vmVariant).
       packages.x86_64-linux.nas-vm = nixosConfigurations.nas.config.system.build.vm;
+
+      # Offline installer for mono-os. A package, not a host: it is an image to
+      # build, never a system to switch to.
+      packages.x86_64-linux.mono_os-iso = (nixpkgs.lib.nixosSystem {
+        specialArgs = { inherit inputs; target = nixosConfigurations.mono-os; };
+        modules = [ ./hosts/mono-os/iso.nix ];
+      }).config.system.build.isoImage;
 
       formatter.x86_64-linux = pkgs.nixpkgs-fmt;
 
