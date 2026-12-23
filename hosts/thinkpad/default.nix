@@ -18,4 +18,6 @@
   # firmware GOP one until ~18s in. Was in modules/boot/systemd/systemd.nix,
   # where it leaked the Intel driver into the all-AMD desktop's initrd.
   boot.initrd.kernelModules = [ "i915" ];
+
+  services.gaming.enable = true; # Steam + GameMode + Wine
 }
