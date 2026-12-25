@@ -136,6 +136,12 @@ in
   # integer keys and lactd refuses to start (invalid type: string "50", expected
   # i32). The file is a read-only store symlink, so changes made in the LACT GUI
   # do not persist: edit them here.
+  # Performance profile (2026-12-25, FurMark at 1080p): 170W with -50mV gives the
+  # same FPS as 181W (the card's maximum) at stock voltage, 5% over the stock 158W,
+  # with junction settling at 102-103C instead of still climbing at 106C. VRAM at
+  # 1075MHz (the maximum) adds 6.5% bandwidth. Core stays at 2700, not the 2800
+  # limit: the extra 100MHz gained nothing measurable. If games crash or show
+  # artifacts, drop voltage_offset first, then the two clocks.
   environment.etc."lact/config.yaml".text = ''
     version: 7
     daemon:
@@ -157,6 +163,10 @@ in
             90: 1.0
           spindown_delay_ms: 5000
           change_threshold: 2
+        power_cap: 170.0
+        voltage_offset: -50
+        max_core_clock: 2700
+        max_memory_clock: 1075
   '';
   systemd.services.lactd.restartTriggers = [ config.environment.etc."lact/config.yaml".source ];
 
