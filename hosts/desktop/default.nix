@@ -129,6 +129,36 @@ in
     ppfeaturemask = "0xffffffff";
   };
   services.lact.enable = true;
+  # Fan curve on the junction (hotspot) sensor. The stock automatic curve held
+  # 66% PWM with junction at 109-111C (crit 110C) at 134W; this one reaches 100%
+  # at 90C. The fan never stops: 30% is the floor.
+  # Literal YAML, not services.lact.settings: that option quotes the curve's
+  # integer keys and lactd refuses to start (invalid type: string "50", expected
+  # i32). The file is a read-only store symlink, so changes made in the LACT GUI
+  # do not persist: edit them here.
+  environment.etc."lact/config.yaml".text = ''
+    version: 7
+    daemon:
+      log_level: info
+      admin_group: wheel
+      disable_clocks_cleanup: false
+    apply_settings_timer: 5
+    gpus:
+      1002:73DF-148C:2417-0000:03:00.0:
+        fan_control_enabled: true
+        fan_control_settings:
+          mode: curve
+          temperature_key: junction
+          interval_ms: 500
+          curve:
+            50: 0.3
+            65: 0.5
+            80: 0.8
+            90: 1.0
+          spindown_delay_ms: 5000
+          change_threshold: 2
+  '';
+  systemd.services.lactd.restartTriggers = [ config.environment.etc."lact/config.yaml".source ];
 
   # Bisect verdict (2026-10, GPU-init black screen): the kernel BUILD was the
   # culprit. On chaotic's cachyos 7.3 (LLVM/LTO) the PSP fails loading the SMU
