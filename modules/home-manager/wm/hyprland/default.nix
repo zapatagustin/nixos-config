@@ -599,11 +599,11 @@ in
       # Restart retries. After=quickshell.service would only order the exec,
       # not the QML load that registers the name.
       ExecStartPre = "${pkgs.glib.bin}/bin/gdbus wait --session --timeout 10 org.kde.StatusNotifierWatcher";
-      # No --minimized: that hides the unlock prompt in the tray and leaves the
-      # database locked (browser autofill dead) until the window is opened by
-      # hand. keepassxc.ini has MinimizeAfterUnlock=true, which gives the
-      # wanted flow: prompt at login, then straight to the tray.
-      ExecStart = "${pkgs.keepassxc}/bin/keepassxc";
+      # Start hidden in the tray, no prompt at login. The database stays locked
+      # until the browser extension asks for it, which pops up only the unlock
+      # dialog. Needs GUI/ShowTrayIcon=true in keepassxc.ini (app-owned):
+      # without a tray icon the window is minimized instead of hidden.
+      ExecStart = "${pkgs.keepassxc}/bin/keepassxc --minimized";
       Restart = "on-failure";
       RestartSec = 2;
     };
