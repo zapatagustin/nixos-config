@@ -220,7 +220,7 @@
     pavucontrol
     discord
     # thunderbird -> programs.thunderbird above (declarative gmail account).
-    keepassxc # vault synced from the desktop's kdbx via syncthing
+    # keepassxc -> modules/wm/hyprland.nix (system-level, for its polkit policy).
     feishin
     superfile
     steam-run

@@ -34,7 +34,14 @@
     };
     # thunar-archive-plugin is only the context-menu hook; it needs a real archiver
     # backend to actually compress/extract.
-    environment.systemPackages = [ pkgs.xarchiver ];
+    environment.systemPackages = [
+      pkgs.xarchiver
+      # Vault synced from the desktop's kdbx via syncthing. System-level because
+      # polkit only reads policies from the system profile: from home.packages,
+      # org.keepassxc.KeePassXC.unlockDatabase is unknown and quick unlock
+      # (login password instead of the master one) fails.
+      pkgs.keepassxc
+    ];
 
     # udisks2 and gvfs are both enabled in modules/hardware/hardware.nix (removed
     # redundant enables here) — Thunar/volman consume them, they don't own them.
