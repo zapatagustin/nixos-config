@@ -25,6 +25,23 @@ let
   # published; ~0.9G, loaded next to the LLM.
   # disabled until image input is needed (see --mmproj in llama-server below):
   # qwenMmproj = "/home/${username}/models/mmproj-qwen3.6-35b-a3b-uncensored-f16.gguf";
+
+  # llama.cpp 1.2.0 builds its own Shaderc and downloads the sources at build
+  # time, which the Nix sandbox blocks. This hands it the nixpkgs sources instead,
+  # laid out like Shaderc's utils/git-sync-deps would.
+  # ecomono: copy of NixOS/nixpkgs#605331. Once the locked nixpkgs has it, delete
+  # this binding and use pkgs.llama-cpp-vulkan in llama-server below.
+  llama-cpp-vulkan = pkgs.llama-cpp-vulkan.overrideAttrs (old: {
+    nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.python3 ];
+    cmakeFlags = old.cmakeFlags ++ [
+      (lib.cmakeFeature "GGML_VULKAN_SHADERC_SOURCE_DIR" "${pkgs.runCommand "llama-cpp-shaderc-sources" { } ''
+        cp -r --no-preserve=mode ${pkgs.shaderc.src} $out
+        ln -s ${pkgs.glslang.src} $out/third_party/glslang
+        ln -s ${pkgs.spirv-tools.src} $out/third_party/spirv-tools
+        ln -s ${pkgs.spirv-headers.src} $out/third_party/spirv-headers
+      ''}")
+    ];
+  });
 in
 {
   imports = [ ../../configuration.nix ];
@@ -353,7 +370,7 @@ in
       StateDirectory = "llama-server";
       WorkingDirectory = "/var/lib/llama-server";
       ExecStart =
-        "${lib.getExe' pkgs.llama-cpp-vulkan "llama-server"}"
+        "${lib.getExe' llama-cpp-vulkan "llama-server"}"
         + " --model ${qwenModel} --alias qwen4-35b-uncensored"
         + " --host 0.0.0.0 --port 8081"
         + " -c 65536 -np 1 --cache-ram 2048 --flash-attn on -t 6"
