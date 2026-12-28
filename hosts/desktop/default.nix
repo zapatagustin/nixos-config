@@ -129,6 +129,46 @@ in
     ppfeaturemask = "0xffffffff";
   };
   services.lact.enable = true;
+  # Fan curve on the junction (hotspot) sensor. The stock automatic curve held
+  # 66% PWM with junction at 109-111C (crit 110C) at 134W; this one reaches 100%
+  # at 90C. The fan never stops: 30% is the floor.
+  # Literal YAML, not services.lact.settings: that option quotes the curve's
+  # integer keys and lactd refuses to start (invalid type: string "50", expected
+  # i32). The file is a read-only store symlink, so changes made in the LACT GUI
+  # do not persist: edit them here.
+  # Performance profile (2026-12-25, FurMark at 1080p): 170W with -50mV gives the
+  # same FPS as 181W (the card's maximum) at stock voltage, 5% over the stock 158W,
+  # with junction settling at 102-103C instead of still climbing at 106C. VRAM at
+  # 1075MHz (the maximum) adds 6.5% bandwidth. Core stays at 2700, not the 2800
+  # limit: the extra 100MHz gained nothing measurable. If games crash or show
+  # artifacts, drop voltage_offset first, then the two clocks.
+  environment.etc."lact/config.yaml".text = ''
+    version: 7
+    daemon:
+      log_level: info
+      admin_group: wheel
+      disable_clocks_cleanup: false
+    apply_settings_timer: 5
+    gpus:
+      1002:73DF-148C:2417-0000:03:00.0:
+        fan_control_enabled: true
+        fan_control_settings:
+          mode: curve
+          temperature_key: junction
+          interval_ms: 500
+          curve:
+            50: 0.3
+            65: 0.5
+            80: 0.8
+            90: 1.0
+          spindown_delay_ms: 5000
+          change_threshold: 2
+        power_cap: 170.0
+        voltage_offset: -50
+        max_core_clock: 2700
+        max_memory_clock: 1075
+  '';
+  systemd.services.lactd.restartTriggers = [ config.environment.etc."lact/config.yaml".source ];
 
   # Bisect verdict (2026-10, GPU-init black screen): the kernel BUILD was the
   # culprit. On chaotic's cachyos 7.3 (LLVM/LTO) the PSP fails loading the SMU
