@@ -61,6 +61,9 @@ in
       lazygit
       meld
       kdePackages.filelight
+      # Replaces the stock pager widget, whose thumbnails for nine desktops fill
+      # the panel. The panel layout is not declared here: the swap is by hand.
+      kara
       overskride
     ];
 
