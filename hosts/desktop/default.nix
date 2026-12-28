@@ -114,6 +114,10 @@ in
   # on a wall-powered tower, USB_AUTOSUSPEND and RUNTIME_PM only earn suspended
   # peripherals. The CachyOS install never ran it either.
   services.tlp.enable = lib.mkForce false;
+  # TLP also set SOUND_POWER_SAVE_ON_AC = 0. Without it the kernel default
+  # (CONFIG_SND_HDA_POWER_SAVE_DEFAULT=10) suspends the ALC897 after 10 s idle,
+  # and the speakers on the rear jack hiss until the next playback wakes it.
+  boot.extraModprobeConfig = "options snd_hda_intel power_save=0";
 
   # ecomono: kernel is the shared chaotic linuxPackages_cachyos from default.nix,
   # not xddxdd/nix-cachyos-kernel. chaotic is archived but still locked and cached,
