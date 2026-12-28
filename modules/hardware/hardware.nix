@@ -61,9 +61,9 @@
         RUNTIME_PM_ON_BAT = "on";
         DISK_IDLE_SECS_ON_BAT = 2;
 
-        # Audio
+        # Audio: 0 on both, a suspended codec makes speakers hiss (sound/sound.nix)
         SOUND_POWER_SAVE_ON_AC = 0;
-        SOUND_POWER_SAVE_ON_BAT = 1;
+        SOUND_POWER_SAVE_ON_BAT = 0;
       };
     };
 
