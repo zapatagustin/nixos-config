@@ -23,6 +23,13 @@
       autoPrune.enable = true;
     };
 
+    # Flush each layer to disk before podman marks it complete. Without it a power
+    # cut right after a container is created can leave its overlay `link` file
+    # empty, and podman's cleanup on the next boot then deletes the whole
+    # overlay/l symlink directory: every container fails with exit 125
+    # ("readlink .../overlay/l/...: no such file or directory").
+    virtualisation.containers.storage.settings.storage.options.overlay.sync = "filesystem";
+
     # aardvark-dns answers container-name lookups on each network's gateway
     # (10.88.0.1:53, 10.89.0.1:53, ...). That query is host-INPUT traffic from the
     # podman bridge, and netavark's accept lives in its own `inet netavark` table —
