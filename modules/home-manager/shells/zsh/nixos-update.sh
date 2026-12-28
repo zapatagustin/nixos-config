@@ -10,8 +10,8 @@
 # version (units, config files) are dropped, output suffixes (-bin, -man) stripped.
 versions() {
   sed -E 's|.*/[a-z0-9]{32}-||; s|\.drv$||' |
-    grep -vE '\.(tar|tgz|zip|patch|diff|gem|crate|conf|service|sh|deb|rpm|whl)(\.|$)' |
-    awk 'match($0, /-[0-9]/) {
+    awk '/\.(tar|tgz|zip|patch|diff|gem|crate|conf|service|sh|deb|rpm|whl)(\.|$)/ { next }
+      match($0, /-[0-9]/) {
       version = substr($0, RSTART + 1)
       sub(/(-[a-z]+)+$/, "", version) # output name
       print substr($0, 1, RSTART - 1) "\t" version }' |
@@ -41,6 +41,7 @@ if [[ ${1:-} == --self-test ]]; then
   versions <"$tmp/b" >"$tmp/new"
   diff <(printf 'foo\t1.0\t1.1\ngcc\t14.1\t14.2\nglibc\t2.44-79\t2.44-94\n') <(changes "$tmp/old" "$tmp/new")
   [[ $(numfmt --from=iec-i 4.3Gi) == 4617089844 ]]
+  versions </dev/null # nothing to fetch must not trip pipefail
   echo "self-test ok"
   exit 0
 fi
@@ -96,7 +97,11 @@ else
 fi
 
 echo
-column -t -s $'\t' -N Package,Old,New "$tmp/shown"
+if [[ -s $tmp/shown ]]; then
+  column -t -s $'\t' -N Package,Old,New "$tmp/shown"
+else
+  echo "No version changes in your packages."
+fi
 total=$(wc -l <"$tmp/changes")
 shown=$(wc -l <"$tmp/shown")
 ((total == shown)) || echo "... and $((total - shown)) dependencies (nixos-update -v lists them)"
@@ -114,9 +119,11 @@ fi
 
 size=$(sed -nE 's/.*fetched \((.*) download, (.*) unpacked\).*/\1|\2/p' "$tmp/plan")
 echo
-echo "Download size:   ${size%|*}"
-echo "Unpacked size:   ${size#*|}"
-if [[ -n $size ]]; then
+if [[ -z $size ]]; then
+  echo "Download size:   none"
+else
+  echo "Download size:   ${size%|*}"
+  echo "Unpacked size:   ${size#*|}"
   bytes=$(numfmt --from=iec-i <<<"$(sed 's/ //; s/B$//' <<<"${size%|*}")")
   speed=$(probe_speed)
   if ((speed > 0)); then
@@ -133,4 +140,4 @@ echo
 read -rp ":: Proceed with the update? [y/N] " answer
 [[ $answer == [yYsS]* ]] || { echo "Aborted, nothing changed."; exit 0; }
 cp "$lock" flake.lock
-exec nixos-rebuild switch --flake ".#$HOST" --ask-sudo-password
+nixos-rebuild switch --flake ".#$HOST" --ask-sudo-password
