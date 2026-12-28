@@ -69,18 +69,11 @@ in
     # Plasma: the bar over Plasma's panel, hypridle locking with hyprlock and
     # suspending behind powerdevil, hyprpaper, duplicate audio notifications.
     # uwsm exports XDG_CURRENT_DESKTOP=Hyprland to the user manager before the
-    # target is reached; Plasma exports KDE.
+    # target is reached; Plasma exports KDE. keepassxc is left running in both.
     # mkForce: hypridle/hyprpaper already carry HM's own "WAYLAND_DISPLAY" one.
-    systemd.user.services = lib.genAttrs [ "quickshell" "audio-device-watcher" "hypridle" "hyprpaper" ]
-      (_: {
-        Unit.ConditionEnvironment = lib.mkForce [ "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP=Hyprland" ];
-      }) // {
-      # Start hidden in the tray on this host. The database stays locked until
-      # the browser extension asks for it, which pops up only the unlock dialog.
-      # Needs GUI/ShowTrayIcon=true in keepassxc.ini (app-owned): without a tray
-      # icon --minimized leaves the window in the task bar instead of hiding it.
-      keepassxc.Service.ExecStart = lib.mkForce "${pkgs.keepassxc}/bin/keepassxc --minimized";
-    };
+    systemd.user.services = lib.genAttrs [ "quickshell" "audio-device-watcher" "hypridle" "hyprpaper" ] (_: {
+      Unit.ConditionEnvironment = lib.mkForce [ "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP=Hyprland" ];
+    });
 
     # home.nix's qt.platformTheme "gtk3" exports QT_QPA_PLATFORMTHEME globally
     # (hm-session-vars and environment.d). Qt tries that before the desktop's own
