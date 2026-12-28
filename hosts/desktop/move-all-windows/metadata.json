@@ -1,0 +1,10 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Description": "Shortcuts that move every window of the current desktop to desktop N",
+        "Id": "move-all-windows",
+        "Name": "Move All Windows"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}
