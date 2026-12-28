@@ -183,7 +183,7 @@ in
       hl.env("HYPRLAND_NO_RT", "1")
 
       -- scale per host (myDesktop.internalScale); externals via setup-monitors.sh
-      hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = ${iscale} })
+      hl.monitor({ output = "eDP-1", mode = "preferred", position = "auto", scale = ${builtins.toJSON config.myDesktop.internalScale} })
       hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" }) -- fallback for unknown monitors
 
       -- Virtual-desktop slots: 1-9 left external, 10-18 right external, 19-27 eDP-1.

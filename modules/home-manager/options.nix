@@ -5,9 +5,11 @@
 
   # Fractional scale for the internal (eDP-1) panel. Per host: the surface's
   # 2256x1504 13.5" panel needs ~1.3333; keep 1.0 elsewhere. Must yield integer
-  # logical pixels for the panel's resolution or Hyprland snaps it.
+  # logical pixels for the panel's resolution or Hyprland snaps it. "auto" lets
+  # Hyprland pick from the panel's DPI, for hosts whose panel is unknown; not valid
+  # with multiMonitor, whose setup-monitors.sh does arithmetic on the value.
   options.myDesktop.internalScale = lib.mkOption {
-    type = lib.types.float;
+    type = lib.types.either lib.types.float (lib.types.enum [ "auto" ]);
     default = 1.0;
     description = "Scale factor for the eDP-1 internal display.";
   };

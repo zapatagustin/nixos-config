@@ -206,7 +206,7 @@
   nixpkgs.config.allowUnfree = true;
 
   home.packages = with pkgs; [
-    ladybird
+    # ladybird # disabled until it builds in nixpkgs again (0-unstable-2026-11-01 fails: RustFFI.h missing from the libtextcodec_rust cargo output)
     # zen -> programs.zen-browser below, so stylix.targets.zen-browser can theme it.
     # Zed lives in ./editors/zed now (programs.zed-editor + stylix + sops wrapper).
     sone

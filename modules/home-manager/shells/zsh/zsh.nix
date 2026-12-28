@@ -1,4 +1,14 @@
-{ lib, hostname, username, flakePath, ... }: {
+{ pkgs, lib, hostname, username, flakePath, ... }: {
+  # full system update: preview (versions, size, time), confirm, then rebuild
+  home.packages = [
+    (pkgs.writeShellApplication {
+      name = "nixos-update";
+      runtimeInputs = with pkgs; [ curl jq gawk util-linux ];
+      runtimeEnv = { FLAKE = flakePath; HOST = hostname; };
+      text = builtins.readFile ./nixos-update.sh;
+    })
+  ];
+
   # Character sheet: `sheet` prints it on demand, the zsh init below shows it once
   # per terminal window. No logo; keys in gold (ANSI yellow, stylix maps it to base0A).
   # Closed box, 40 columns (8x16 VGA font). Every value is padded AND truncated to
@@ -66,8 +76,6 @@
       nixos-install = "nixos-rebuild switch --flake ${flakePath}#${hostname} --ask-sudo-password";
 
       cl = "claude --dangerously-skip-permissions";
-      # full system update: bump flake inputs (as user — flake.lock is ours) + rebuild
-      nixos-update = "cd ${flakePath} && nix flake update && nixos-rebuild switch --flake .#${hostname} --ask-sudo-password";
       # wipe garbage: delete old generations (system + user), collect garbage, dedup the store
       nixos-garbage = "sudo nix-collect-garbage -d && nix-collect-garbage -d && sudo nix store optimise";
     };
