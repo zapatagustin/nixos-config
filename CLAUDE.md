@@ -12,6 +12,7 @@ nix fmt                                       # format (nixpkgs-fmt, the flake f
 sudo nixos-rebuild switch --flake .#thinkpad  # build + activate
 sudo nixos-rebuild build  --flake .#thinkpad  # build only, no activation
 nh os switch .                                # nh wrapper (installed), nicer build output
+nixos-update                                  # update inputs: preview (versions, size, time), confirm, switch
 nh os boot .                                  # activate on next boot only
 nix build .#mono_os-iso                       # offline installer ISO (README, "Installer ISO")
 ```
