@@ -74,8 +74,11 @@ in
       (_: {
         Unit.ConditionEnvironment = lib.mkForce [ "WAYLAND_DISPLAY" "XDG_CURRENT_DESKTOP=Hyprland" ];
       }) // {
-      # Not opened at login on this host; launch it from the menu when needed.
-      keepassxc.Install.WantedBy = lib.mkForce [ ];
+      # Start hidden in the tray on this host. The database stays locked until
+      # the browser extension asks for it, which pops up only the unlock dialog.
+      # Needs GUI/ShowTrayIcon=true in keepassxc.ini (app-owned): without a tray
+      # icon --minimized leaves the window in the task bar instead of hiding it.
+      keepassxc.Service.ExecStart = lib.mkForce "${pkgs.keepassxc}/bin/keepassxc --minimized";
     };
 
     # home.nix's qt.platformTheme "gtk3" exports QT_QPA_PLATFORMTHEME globally
