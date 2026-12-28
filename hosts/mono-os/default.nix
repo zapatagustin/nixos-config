@@ -23,5 +23,7 @@
     services.syncthing.enable = lib.mkForce false;
     # Unknown panel: only the dithered images are rendered to this size.
     myDesktop.panelResolution = { width = 1920; height = 1080; };
+    # Same reason: Hyprland derives the scale from the real panel's DPI.
+    myDesktop.internalScale = "auto";
   };
 }
