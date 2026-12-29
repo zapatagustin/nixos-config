@@ -19,17 +19,19 @@ nix build .#mono_os-iso                       # offline installer ISO (README, "
 
 There are no unit tests. Validation is `nix flake check` + a build.
 
-`nix flake check` runs seventeen checks (`checks.x86_64-linux`): five on the generated
+`nix flake check` runs nineteen checks (`checks.x86_64-linux`): five on the generated
 output (`hyprland-lua-{surface,thinkpad,desktop}` via the real `--verify-config`,
 `quickshell-bar-qmllint`, `quickshell-bar-qmldir`), five on the source
 (`nixpkgs-fmt`, `statix`, `deadnix`, `hypr-scripts-shellcheck`, `repo-lint`) and
-seven behavioural (`get-binds-transform`, `brightness-exponent-{surface,thinkpad}`,
+nine behavioural (`get-binds-transform`, `brightness-exponent-{surface,thinkpad}`,
 `nvim-which-key-langmap`: physical Dvorak keys through which-key on the built nvim; `dev-launcher`: the zsh `dev` launcher against a stub nvim;
 `nvim-sessions`: the dev session list and switcher against real headless servers;
-`nvim-mux`: the multiplexer, its panels and tabline, against real terminal jobs).
+`nvim-mux`: the multiplexer, its panels and tabline, against real terminal jobs;
+`nvim-follows-background`: the desktop's light/dark switch on its built nvim;
+`dither-sync`: the service behind that switch, against a stub portal and real processes).
 Each was verified to actually FAIL when its target breaks — a gate that cannot
-fail is worse than no gate. The desktop has one theme, `dither`, so there is no
-per-theme check.
+fail is worse than no gate. The laptops have one theme, `dither`, so there is no
+per-theme check; only the `desktop` host adds a light variant (see `plasma-dither`).
 
 `scripts/repo-lint.sh` covers what no off-the-shelf linter does, and every rule
 is there because the repo already shipped that bug with a green check: an
@@ -69,6 +71,7 @@ flake.nix                      # mkHost builds nixosConfigurations.{surface,thin
 - **emacs** (`modules/home-manager/editors/emacs`) is Doom Emacs built by the `nix-doom-emacs-unstraightened` home-manager module: `programs.doom-emacs` with `doomDir = ./doom`. Nix resolves doom's whole package set, so there is no straight.el, no `~/.config/emacs/.local`, and **no `doom sync`** — editing `doom/*.el` needs a rebuild. Do not also enable `programs.emacs`; double-wrapping the already-wrapped doom emacs breaks `load-path` non-interactively.
 - **neovim** (`modules/home-manager/editors/neovim`) is Nix-managed: `programs.neovim` with nixpkgs plugins and LSP servers on PATH (no Mason). The per-plugin lua lives inline plus `lua/*.lua` files loaded via `initLua`/`fileContents`.
 - **Hyprland HM module** (`modules/home-manager/wm/hyprland`) deploys the `quickshell/` bar config (only `bar/` is actually run, via the `quickshell.service` user unit) and `scripts/`. The monitor-watcher unit + per-monitor/group scripts are gated behind `myDesktop.multiMonitor.enable` (surface only).
+- **Plasma theme** (`hosts/desktop/plasma-dither`, desktop only): `theme.nix` builds two global themes, `dither-dark` and `dither-light` (colour schemes, one Aurorae QML decoration, one Plasma Style, a wallpaper with a light and a dark image), and Plasma does the switching. `apps.nix` makes foot, neovim, Zen and GTK follow it live through the `dither-sync` user service, which listens to the portal's `color-scheme`. stylix still renders one scheme, the dark one; the light palette is `modules/theme/dither-light.yaml`, and everything else (zellij, starship, bat, emacs, zed, omp, Claude Code) stays dark. The theme, panel and wallpaper are applied once by `dither-setup` (stamp in `~/.local/state/dither`), because Plasma owns that state: do not put colour scheme, decoration or Plasma Style in `qt.kde.settings`, every activation would undo the user's choice.
 - **AI agent stack**: sourced from the external `ecomono` flake input (`github:zapatagustin/ecomono`), imported as `inputs.ecomono.homeModules.default` in `home.nix`. It owns the Claude Code + opencode declarative config (CLAUDE.md, hooks, agents, commands, skills). The `gentle-ai` binary was retired (see ecomono's NOTICE.md); its skill-registry job moved to `claude/hooks/ecomono-skill-registry.js`. `modules/home-manager/ai/` is now only `home.packages` (the sops-wrapped `omp`) and the omp/Claude Code theming; opencode is not installed (`programs.opencode.enable = lib.mkForce false` overrides ecomono). The local `claude-code/` and `opencode/` module trees were a second, silently-drifting copy of that flake and were deleted in `eacf9e6` — do not recreate them; edit the `ecomono` repo instead.
 
 `hardware-configuration.nix` is copied into the repo (git-tracked) and imported via a relative path, so rebuilds work without `--impure`. If hardware changes, regenerate it (`nixos-generate-config --show-hardware-config`) and overwrite the repo copy.

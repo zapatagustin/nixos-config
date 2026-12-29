@@ -506,6 +506,42 @@
           nvim --headless -u NONE -l ${./modules/home-manager/editors/neovim/check-langmap.lua} 2>&1 | tee $out
         '';
 
+      # The desktop's light/dark switch (hosts/desktop/plasma-dither/apps.nix), on its
+      # BUILT nvim config: mini.base16's setup and lualine's stored colours are both
+      # plugin behaviour that an update can change without any error.
+      nvimFollowsBackground =
+        let
+          hmCfg = nixosConfigurations.desktop.config.home-manager.users.desktop;
+          colors = hmCfg.lib.stylix.colors.withHashtag;
+        in
+        pkgs.runCommand "nvim-follows-background"
+          {
+            nativeBuildInputs = [ hmCfg.programs.neovim.finalPackage ];
+            dark = colors.base00;
+            light = hmCfg.lib.dither.light.withHashtag.base00;
+          } ''
+          export HOME=$TMPDIR XDG_CONFIG_HOME=$TMPDIR/cfg XDG_DATA_HOME=$TMPDIR/data
+          export XDG_STATE_HOME=$TMPDIR/state XDG_CACHE_HOME=$TMPDIR/cache
+          mkdir -p $XDG_CONFIG_HOME/nvim $XDG_DATA_HOME/nvim/site/pack
+          ln -s ${hmCfg.xdg.configFile."nvim/init.lua".source} $XDG_CONFIG_HOME/nvim/init.lua
+          ln -s ${hmCfg.xdg.dataFile."nvim/site/pack/hm".source} $XDG_DATA_HOME/nvim/site/pack/hm
+          set -o pipefail # tee must not mask the check's exit code
+          nvim --headless -c 'luafile ${./hosts/desktop/plasma-dither/check-nvim.lua}' 2>&1 | tee $out
+        '';
+
+      # The service that makes foot and GTK follow the same switch. Its signals can
+      # kill a terminal, so the BUILT script runs here against stubs.
+      ditherSync =
+        let
+          hmCfg = nixosConfigurations.desktop.config.home-manager.users.desktop;
+        in
+        pkgs.runCommand "dither-sync" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          set -o pipefail # tee must not mask the check's exit code
+          bash ${./hosts/desktop/plasma-dither/check-sync.sh} \
+            ${toString hmCfg.systemd.user.services.dither-sync.Service.ExecStart} \
+            ${hmCfg.xdg.stateHome}/dither 2>&1 | tee $out
+        '';
+
       # The brightness gamma exists twice and only one copy can come from Nix.
       # scripts/brightness.sh gets it substituted at build time, but the bar's
       # Brightness.qml has to carry a literal: quickshell/ is deployed as ONE
@@ -577,6 +613,8 @@
         dev-launcher = devLauncher;
         nvim-sessions = nvimSessions;
         nvim-mux = nvimMux;
+        nvim-follows-background = nvimFollowsBackground;
+        dither-sync = ditherSync;
       };
     };
 }
