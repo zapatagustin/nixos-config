@@ -19,7 +19,7 @@ let
   applets = pkgs.callPackage ./applets.nix { };
 
   layout = "${config.xdg.configHome}/plasma-org.kde.plasma.desktop-appletsrc";
-  stamp = "${config.xdg.stateHome}/dither/setup-v2";
+  stamp = "${config.xdg.stateHome}/dither/setup-v3";
   panelScript = pkgs.replaceVars ./panel.js {
     wallpaper = "file://${config.home.profileDirectory}/share/wallpapers/dither-planets/";
     pixelFont = tokens.fonts.monospace.name;
@@ -47,7 +47,7 @@ in
   };
 
   # Once: the theme, the panel and the wallpaper are state Plasma owns, and the
-  # user keeps editing them. The previous layout stays beside it as *.before-dither-v2.
+  # user keeps editing them. The previous layout stays beside it as *.before-dither-v3.
   # A new stamp name makes it run once more, and starts from the dark theme again.
   systemd.user.services.dither-setup = {
     Unit = {
@@ -68,8 +68,8 @@ in
         runtimeInputs = with pkgs; [ glib coreutils systemd kdePackages.plasma-workspace ];
         text = ''
           gdbus wait --session --timeout 60 org.kde.plasmashell
-          if [ -e "${layout}" ] && [ ! -e "${layout}.before-dither-v2" ]; then
-            cp "${layout}" "${layout}.before-dither-v2"
+          if [ -e "${layout}" ] && [ ! -e "${layout}.before-dither-v3" ]; then
+            cp "${layout}" "${layout}.before-dither-v3"
           fi
           # Fails while plasmashell is still loading (panel.js); then nothing else runs.
           busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell \
