@@ -103,9 +103,9 @@
         "https://doom-emacs-unstraightened.cachix.org"
       ];
       trusted-public-keys = [
+        # nyx-cache's key is not listed here: the chaotic module adds it.
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
         "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
-        "nyx-cache.chaotic.cx:dJxTrgMC3v3cFfyIiBQDQorG6k1LsqurH/srpMSq7qk="
         "doom-emacs-unstraightened.cachix.org-1:O5oOlRPnmQEvVaFyuMTmthCEooHbrg54WgSLR07tmg4="
       ];
       # the remote builder fetches sources from the caches itself instead of
