@@ -7,7 +7,7 @@
     ./syncthing.nix
     ./terminals/terminals.nix
     ./editors/neovim
-    ./editors/emacs # gated by myDesktop.emacs.enable (default false)
+    ./editors/emacs # gated by myDesktop.emacs.enable (set below)
     ./editors/zed
     ./wm/hyprland
     ./ai
@@ -29,6 +29,8 @@
   home.stateVersion = "26.05";
 
   programs.home-manager.enable = true;
+
+  myDesktop.emacs.enable = true;
 
   # ~/org is the org-mode root shared by neovim (editors/neovim) and doom
   # (editors/emacs/doom/modules/lang.el). Neither creates it, so capture would
