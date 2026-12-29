@@ -25,6 +25,11 @@
 , fg
 , scale ? 2
 , levels ? 2
+  # ImageMagick operations that turn the grayscale plate into the dot grid (null:
+  # fill the frame, crop the overflow, stretch the levels). A custom value must
+  # end at exactly (width/scale) x (height/scale) and keep its whites below 100%:
+  # the ordered dither overshoots on pure white and emits a third colour.
+, prepare ? null
 }:
 assert lib.assertMsg (scale >= 1) "dore-dither: scale must be >= 1";
 assert lib.assertMsg (lib.mod width scale == 0 && lib.mod height scale == 0)
@@ -33,11 +38,13 @@ let
   hex = lib.removePrefix "#";
   w = toString (width / scale);
   h = toString (height / scale);
+  grid =
+    if prepare != null then prepare
+    else "-resize ${w}x${h}^ -gravity center -extent ${w}x${h} \\\n  -auto-level";
 in
 runCommand "${name}.png" { nativeBuildInputs = [ imagemagick ]; } ''
   magick ${plate} \
-    -colorspace Gray -resize ${w}x${h}^ -gravity center -extent ${w}x${h} \
-    -auto-level \
+    -colorspace Gray ${grid} \
     -ordered-dither o8x8,${toString levels} \
     +level-colors '#${hex bg},#${hex fg}' \
     -filter point -resize ${toString (scale * 100)}% \
