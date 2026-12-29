@@ -1,10 +1,10 @@
 import QtQuick
 import org.kde.kwin.decoration
 
-// Ink on paper: a 1px outline, a striped title bar while active and a hard
-// offset shadow. Colours come from the scheme's [WM] group, so the dark and the
-// light theme share this file: activeBackground is the bar, activeForeground
-// the text, activeBlend the ink.
+// Ink on paper: a 1px outline, a plain title bar and a hard offset shadow.
+// Colours come from the scheme's [WM] group, so the dark and the light theme
+// share this file: activeBackground is the bar, activeForeground the text,
+// activeBlend the ink.
 Decoration {
     id: root
 
@@ -79,7 +79,7 @@ Decoration {
 
                 readonly property int room: buttons.x - 40
 
-                // Centred between the ends of the two stripes.
+                // Centred in the room the buttons leave.
                 x: Math.round((10 + buttons.x - 8 - width) / 2)
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(Math.ceil(implicitWidth), room)
@@ -91,20 +91,6 @@ Decoration {
                 font.family: "PxPlus IBM VGA8"
                 font.pixelSize: 16
                 renderType: Text.NativeRendering
-            }
-
-            Stripes {
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                anchors.right: title.left
-                anchors.rightMargin: 8
-            }
-
-            Stripes {
-                anchors.left: title.right
-                anchors.leftMargin: 8
-                anchors.right: buttons.left
-                anchors.rightMargin: 8
             }
 
             Row {
@@ -144,21 +130,6 @@ Decoration {
             }
 
             Component.onCompleted: decoration.installTitleItem(bar)
-        }
-    }
-
-    component Stripes: Column {
-        // 13px in 28: the odd pixel goes above, level with the text.
-        y: Math.ceil((parent.height - height) / 2)
-        visible: decoration.client.active && width > 12
-        spacing: 2
-        Repeater {
-            model: 5
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: root.ink
-            }
         }
     }
 }

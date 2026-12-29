@@ -12,8 +12,8 @@ let
   black = dark.base00;
 
   variants = {
-    dark = { id = "dither-dark"; scheme = "DitherDark"; name = "Dither Dark"; base = "breeze-dark"; c = dark; text = dark.base06; dim = dark.base0D; ink = dark.base04; shadow = dark.base03; line = dark.base03; folder = dark.base0D; paper = dark.base05; print = dark.base02; contrast = "0.25"; };
-    light = { id = "dither-light"; scheme = "DitherLight"; name = "Dither Light"; base = "breeze"; c = light; text = light.base07; dim = light.base0F; ink = black; shadow = black; line = light.base0F; folder = dark.base0E; paper = light.base02; print = black; contrast = "0.8"; };
+    dark = { id = "dither-dark"; scheme = "DitherDark"; name = "Dither Dark"; base = "breeze-dark"; c = dark; text = dark.base06; dim = dark.base0D; ink = dark.base04; shadow = dark.base03; line = dark.base03; folder = dark.base0D; paper = dark.base05; print = dark.base02; tones = with dark; [ base03 base04 base0D base05 ]; smallTones = with dark; [ base04 base04 base0D base05 ]; contrast = "0.25"; };
+    light = { id = "dither-light"; scheme = "DitherLight"; name = "Dither Light"; base = "breeze"; c = light; text = light.base07; dim = light.base0F; ink = black; shadow = black; line = light.base0F; folder = dark.base0E; paper = light.base02; print = black; tones = [ black light.base0F dark.base0E light.base02 ]; smallTones = [ black light.base0F light.base0F dark.base0E ]; contrast = "0.8"; };
   };
 
   colorScheme = { scheme, name, c, text, dim, ink, shadow, line, contrast, ... }:
@@ -125,7 +125,7 @@ let
   installVariant = v:
     let
       l = lookAndFeel v;
-      icons = iconTheme { inherit (v) id name base folder paper; ink = v.print; };
+      icons = iconTheme { inherit (v) id name base tones smallTones folder paper; ink = v.print; };
     in
     ''
       mkdir -p $out/share/icons
