@@ -148,7 +148,8 @@ Decoration {
     }
 
     component Stripes: Column {
-        anchors.verticalCenter: parent.verticalCenter
+        // 13px in 28: the odd pixel goes above, level with the text.
+        y: Math.ceil((parent.height - height) / 2)
         visible: decoration.client.active && width > 12
         spacing: 2
         Repeater {
