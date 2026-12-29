@@ -19,15 +19,16 @@ nix build .#mono_os-iso                       # offline installer ISO (README, "
 
 There are no unit tests. Validation is `nix flake check` + a build.
 
-`nix flake check` runs eighteen checks (`checks.x86_64-linux`): five on the generated
+`nix flake check` runs nineteen checks (`checks.x86_64-linux`): five on the generated
 output (`hyprland-lua-{surface,thinkpad,desktop}` via the real `--verify-config`,
 `quickshell-bar-qmllint`, `quickshell-bar-qmldir`), five on the source
 (`nixpkgs-fmt`, `statix`, `deadnix`, `hypr-scripts-shellcheck`, `repo-lint`) and
-eight behavioural (`get-binds-transform`, `brightness-exponent-{surface,thinkpad}`,
+nine behavioural (`get-binds-transform`, `brightness-exponent-{surface,thinkpad}`,
 `nvim-which-key-langmap`: physical Dvorak keys through which-key on the built nvim; `dev-launcher`: the zsh `dev` launcher against a stub nvim;
 `nvim-sessions`: the dev session list and switcher against real headless servers;
 `nvim-mux`: the multiplexer, its panels and tabline, against real terminal jobs;
-`nvim-follows-background`: the desktop's light/dark switch on its built nvim).
+`nvim-follows-background`: the desktop's light/dark switch on its built nvim;
+`dither-sync`: the service behind that switch, against a stub portal and real processes).
 Each was verified to actually FAIL when its target breaks — a gate that cannot
 fail is worse than no gate. The laptops have one theme, `dither`, so there is no
 per-theme check; only the `desktop` host adds a light variant (see `plasma-dither`).

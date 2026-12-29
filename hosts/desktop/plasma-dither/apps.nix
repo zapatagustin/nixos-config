@@ -23,6 +23,8 @@ let
       mkdir -p $out/share/themes
       cp -r --no-preserve=mode ${pkgs.adw-gtk3}/share/themes/adw-gtk3 $out/share/themes/$1
       for v in 3 4; do cat $2 >> $out/share/themes/$1/gtk-$v.0/gtk.css; done
+      # For the apps that ask for the dark variant, whichever theme is active.
+      cat ${gtkCss dark} >> $out/share/themes/$1/gtk-3.0/gtk-dark.css
       sed -i "s/adw-gtk3/$1/g" $out/share/themes/$1/index.theme
     }
     theme dither-dark ${gtkCss dark}
@@ -83,14 +85,17 @@ let
       }
 
       mkdir -p ${stateDir}
-      { echo start
-        gdbus monitor --session --dest org.freedesktop.portal.Desktop \
-          --object-path /org/freedesktop/portal/desktop
-      } | while read -r line; do
+      # "is owned by" comes at start and when the portal restarts. gdbus subscribes
+      # right after printing it, before apply has had time to start busctl and
+      # read: a switch in between arrives as a signal.
+      while read -r line; do
         case $line in
-          start | *SettingChanged*org.freedesktop.appearance*color-scheme*) apply ;;
+          *"is owned by"* | *SettingChanged*org.freedesktop.appearance*color-scheme*) apply ;;
         esac
-      done
+      done < <(exec gdbus monitor --session --dest org.freedesktop.portal.Desktop \
+        --object-path /org/freedesktop/portal/desktop)
+      # Only reached when gdbus dies: fail, so that systemd starts this again.
+      exit 1
     '';
   };
 in
@@ -202,7 +207,7 @@ in
     Service = {
       ExecStart = lib.getExe sync;
       Restart = "on-failure";
-      RestartSec = 2;
+      RestartSec = 5;
     };
     Install.WantedBy = [ "graphical-session.target" ];
   };

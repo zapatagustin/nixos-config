@@ -44,9 +44,13 @@ in
       PartOf = [ "graphical-session.target" ];
       ConditionEnvironment = [ "XDG_CURRENT_DESKTOP=KDE" ];
       ConditionPathExists = "!${stamp}";
+      StartLimitIntervalSec = 300;
+      StartLimitBurst = 10;
     };
     Service = {
       Type = "oneshot";
+      Restart = "on-failure";
+      RestartSec = 5;
       ExecStart = lib.getExe (pkgs.writeShellApplication {
         name = "dither-setup";
         runtimeInputs = with pkgs; [ glib coreutils systemd kdePackages.plasma-workspace ];
@@ -55,9 +59,10 @@ in
           if [ -e "${layout}" ] && [ ! -e "${layout}.before-dither" ]; then
             cp "${layout}" "${layout}.before-dither"
           fi
-          plasma-apply-lookandfeel -a dither-dark
+          # Fails while plasmashell is still loading (panel.js); then nothing else runs.
           busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell \
             evaluateScript s "$(cat ${panelScript})"
+          plasma-apply-lookandfeel -a dither-dark
           mkdir -p "$(dirname "${stamp}")"
           touch "${stamp}"
         '';

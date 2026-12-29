@@ -3,6 +3,11 @@
 const wallpaper = "@wallpaper@";
 const pixelFont = "@pixelFont@";
 
+// plasmashell answers on the bus before it has loaded its layout. Fail, so that the
+// service tries again, instead of configuring nothing.
+if (desktops().length === 0)
+    throw new Error("plasmashell has not loaded its layout yet");
+
 function set(widget, group, values) {
     widget.currentConfigGroup = [group];
     for (const key in values)
