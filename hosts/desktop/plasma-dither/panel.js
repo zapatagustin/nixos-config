@@ -1,6 +1,7 @@
 // Runs once inside plasmashell (default.nix, dither-setup.service). It configures
 // the widgets already on the panel, trades the stock clock for the one of
-// applets.nix, in the same place, and takes out the show-desktop strip.
+// applets.nix, in the same place, takes out the show-desktop strip and pins foot,
+// the file manager and Zen in the task bar, over whatever was pinned.
 const wallpaper = "@wallpaper@";
 const pixelFont = "@pixelFont@";
 
@@ -8,6 +9,12 @@ const pixelFont = "@pixelFont@";
 // service tries again, instead of configuring nothing.
 if (desktops().length === 0)
     throw new Error("plasmashell has not loaded its layout yet");
+
+// addWidget answers an unknown id with a placeholder, not an error, and by then the
+// stock clock would be gone.
+const ditherClock = "org.kde.plasma.digitalclock.dither";
+if (!knownWidgetTypes.includes(ditherClock))
+    throw new Error(ditherClock + " is not installed");
 
 function set(widget, group, values) {
     widget.currentConfigGroup = [group];
@@ -17,7 +24,7 @@ function set(widget, group, values) {
 
 for (const panel of panels()) {
     for (const stock of panel.widgets("org.kde.plasma.digitalclock")) {
-        const clock = panel.addWidget("org.kde.plasma.digitalclock.dither");
+        const clock = panel.addWidget(ditherClock);
         if (clock instanceof Error)
             throw clock;
         clock.index = stock.index;
@@ -48,7 +55,7 @@ for (const panel of panels()) {
         set(pager, "highlights", { sqDefaultSize: false, sqHighlightWidth: 26, sqHighlightHeight: 26, sqHighlightRadius: 4 });
         pager.reloadConfig();
     }
-    for (const clock of panel.widgets("org.kde.plasma.digitalclock.dither")) {
+    for (const clock of panel.widgets(ditherClock)) {
         set(clock, "Appearance", {
             autoFontAndSize: false, fontFamily: pixelFont, fontSize: 16, use24hFormat: 2,
             // The trailing spaces are the gap to the time.
