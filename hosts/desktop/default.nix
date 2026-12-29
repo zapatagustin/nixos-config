@@ -49,7 +49,7 @@ in
   # Ryzen 5 5600G + RX 6700 (Navi 22, 10G) tower, single 1920x1080 HDMI-A-1 monitor.
   # Not a dock host: multiMonitor stays at its default (false).
   home-manager.users.${username} = {
-    imports = [ ./plasma-shortcuts.nix ];
+    imports = [ ./plasma-shortcuts.nix ./plasma-dither ];
     myDesktop.panelResolution = { width = 1920; height = 1080; };
     home.packages = with pkgs; [
       bitwarden-desktop

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <!-- The frame of the panel and of every popup: 1px of ink, radius 6, and a hard
+       4px shadow. KSvg swaps this stylesheet for the active colour scheme, so one
+       file serves both themes. Ink and shadow travel in the Tooltip decoration
+       roles (theme.nix): nothing in a tooltip takes focus, so they are free. -->
+  <style id="current-color-scheme" type="text/css">
+    .ColorScheme-Background { color: #1F1A12; }
+    .ColorScheme-TooltipFocus { color: #8A7B5E; }
+    .ColorScheme-TooltipHover { color: #4A3F2A; }
+  </style>
+  <g id="topleft" transform="translate(0 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M6 0H12V12H0V6A6 6 0 0 1 6 0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M6 1H12V12H1V6A5 5 0 0 1 6 1Z"/></g>
+  <g id="top" transform="translate(12 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M0 1H12V12H0Z"/></g>
+  <g id="topright" transform="translate(24 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H6A6 6 0 0 1 12 6V12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M0 1H6A5 5 0 0 1 11 6V12H0Z"/></g>
+  <g id="left" transform="translate(0 12)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M1 0H12V12H1Z"/></g>
+  <g id="center" transform="translate(12 12)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-Background" fill="currentColor" d="M0 0H12V12H0Z"/></g>
+  <g id="right" transform="translate(24 12)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M0 0H11V12H0Z"/></g>
+  <g id="bottomleft" transform="translate(0 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V12H6A6 6 0 0 1 0 6Z"/><path class="ColorScheme-Background" fill="currentColor" d="M1 0H12V11H6A5 5 0 0 1 1 6Z"/></g>
+  <g id="bottom" transform="translate(12 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M0 0H12V11H0Z"/></g>
+  <g id="bottomright" transform="translate(24 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M6 6H12V12H6Z"/><path class="ColorScheme-TooltipFocus" fill="currentColor" d="M0 0H12V6A6 6 0 0 1 6 12H0Z"/><path class="ColorScheme-Background" fill="currentColor" d="M0 0H11V6A5 5 0 0 1 6 11H0Z"/></g>
+  <g id="shadow-topleft" transform="translate(48 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M11 5H12V12H5V11A6 6 0 0 1 11 5Z"/></g>
+  <g id="shadow-top" transform="translate(60 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M0 5H12V12H0Z"/></g>
+  <g id="shadow-topright" transform="translate(72 0)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M0 5H6A6 6 0 0 1 12 11V12H0Z"/></g>
+  <g id="shadow-left" transform="translate(48 12)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M5 0H12V12H5Z"/></g>
+  <g id="shadow-right" transform="translate(72 12)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M0 0H12V12H0Z"/></g>
+  <g id="shadow-bottomleft" transform="translate(48 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M5 0H12V12H11A6 6 0 0 1 5 6Z"/></g>
+  <g id="shadow-bottom" transform="translate(60 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M0 0H12V12H0Z"/></g>
+  <g id="shadow-bottomright" transform="translate(72 24)"><rect width="12" height="12" fill-opacity="0"/><path class="ColorScheme-TooltipHover" fill="currentColor" d="M0 0H12V6A6 6 0 0 1 6 12H0Z"/></g>
+  <rect id="shadow-hint-top-margin" x="0" y="48" width="1" height="1" fill-opacity="0"/>
+  <rect id="hint-top-margin" x="0" y="60" width="@margin@" height="@margin@" fill-opacity="0"/>
+  <rect id="shadow-hint-left-margin" x="8" y="48" width="1" height="1" fill-opacity="0"/>
+  <rect id="hint-left-margin" x="16" y="60" width="@margin@" height="@margin@" fill-opacity="0"/>
+  <rect id="shadow-hint-right-margin" x="16" y="48" width="4" height="4" fill-opacity="0"/>
+  <rect id="hint-right-margin" x="32" y="60" width="@margin@" height="@margin@" fill-opacity="0"/>
+  <rect id="shadow-hint-bottom-margin" x="24" y="48" width="4" height="4" fill-opacity="0"/>
+  <rect id="hint-bottom-margin" x="48" y="60" width="@margin@" height="@margin@" fill-opacity="0"/>
+</svg>
