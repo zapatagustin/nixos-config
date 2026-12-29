@@ -5,7 +5,7 @@ in
 {
   # Kept imported even when disabled: repo-lint rule 1 fails on an orphaned .nix,
   # so disabling is an option gate, not a commented import. Same pattern as
-  # services.gaming / services.pihole — declared but enabled on neither host.
+  # services.gaming / services.pihole. Enabled for every host in ../../home.nix.
   imports = [ inputs.nix-doom-emacs-unstraightened.homeModule ];
 
   options.myDesktop.emacs.enable = lib.mkEnableOption "Doom Emacs";
@@ -28,6 +28,9 @@ in
       enable = true;
       emacs = pkgs.emacs-pgtk; # native Wayland (hyprland)
       doomDir = ./doom;
+      # Evaluation fetches every doom package source. As tarballs instead of git
+      # clones a cold fetch took ~2 min instead of ~8, with identical derivations.
+      experimentalFetchTree = true;
       # doom's :term vterm needs the native module; nixpkgs' epkgs.vterm already
       # builds it, so it never gets compiled at first launch.
       extraPackages = epkgs: [ epkgs.vterm ];
