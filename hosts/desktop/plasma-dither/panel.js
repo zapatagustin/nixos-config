@@ -1,7 +1,7 @@
 // Runs once inside plasmashell (default.nix, dither-setup.service). It configures
 // the widgets already on the panel, trades the stock clock for the one of
-// applets.nix, in the same place, takes out the show-desktop strip and pins foot,
-// the file manager and Zen in the task bar, over whatever was pinned.
+// applets.nix, in the same place, takes out the show-desktop strip, pins foot, the
+// file manager and Zen in the task bar, over whatever was pinned, and centres it.
 const wallpaper = "@wallpaper@";
 const pixelFont = "@pixelFont@";
 
@@ -42,9 +42,16 @@ for (const panel of panels()) {
         // margins of tasks.svg (4 + 4): -1 makes them 38.
         set(tasks, "General", {
             iconSpacing: -1,
+            fill: false,
             launchers: ["applications:foot.desktop", "preferred://filemanager", "applications:zen-beta.desktop"]
         });
         tasks.reloadConfig();
+        // Two flexible spacers centre what is between them on the whole panel.
+        if (panel.widgets("org.kde.plasma.panelspacer").length === 0) {
+            const index = tasks.index;
+            panel.addWidget("org.kde.plasma.panelspacer").index = index;
+            panel.addWidget("org.kde.plasma.panelspacer").index = index + 2;
+        }
     }
     for (const pager of panel.widgets("org.dhruv8sh.kara")) {
         // Text labels, Chinese numerals, a rounded fill on the current desktop.
