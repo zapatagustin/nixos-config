@@ -331,9 +331,12 @@ in
   # bound by how many tokens each pass over the weights covers, so a bigger
   # ubatch cuts the ~80s an agent's 12k-token system prompt cost at 512. It
   # costs VRAM for compute buffers, which --fit takes back from offloaded layers:
-  # that is why it is not 2048. --fit-target 384 (MiB left free, default 1024)
-  # gives the rest to experts. Measured on an 11k-token prompt, prompt/generation
-  # tok/s: 360/18 with -ub 2048 and the default target, 322/21 with these.
+  # that is why it is not 2048. --fit-target 1024 (MiB left free, the default)
+  # is spelled out because less is a trap: at 384, llama.cpp 1.2.0 spills
+  # ~370 MiB from VRAM to GTT on prompts past ~4-6k tokens, and a 2k-token chunk
+  # goes from ~7s to 30-56s. Same 11k-token prompt (2026-12-29): 121 tok/s at
+  # best and under 75 at worst with 384, 251-278 with 1024; generation ties at
+  # ~22. 1.1.1 did not spill at 384 (275-290), so re-measure before lowering it.
   # The model's own MTP draft head (--spec-type draft-mtp) is left off: +8%
   # generation for -20% prompt speed, a bad trade for an agent.
   #
@@ -375,7 +378,7 @@ in
         + " --model ${qwenModel} --alias qwen4-35b-uncensored"
         + " --host 0.0.0.0 --port 8081"
         + " -c 65536 -np 1 --cache-ram 2048 --flash-attn on -t 6"
-        + " --fit on --fit-target 384 --jinja -b 2048 -ub 1024"
+        + " --fit on --fit-target 1024 --jinja -b 2048 -ub 1024"
         + " --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0"
         + " --reasoning-effort low --reasoning-budget 4096"
         + " --sleep-idle-seconds 1800";
