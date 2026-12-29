@@ -121,7 +121,7 @@ runCommandLocal id { nativeBuildInputs = [ python3 ]; } ''
   # only paints folder bodies.
   find $theme -mindepth 2 -maxdepth 2 -type d ! -path '*/dither/*' | while read -r dir; do
     case $dir in
-      */8 | */16 | */22 | */24) $recolor tones $dir ${lib.escapeShellArgs smallTones} ;;
+      */8 | */12 | */16 | */22 | */24) $recolor tones $dir ${lib.escapeShellArgs smallTones} ;;
       *) $recolor tones $dir ${lib.escapeShellArgs tones} ;;
     esac
   done
@@ -141,7 +141,7 @@ runCommandLocal id { nativeBuildInputs = [ python3 ]; } ''
   $recolor lines android "${paper}" 3 ${android}/icons/black/*.svg
   ${lib.concatStrings (lib.mapAttrsToList (n: icon: "cp android/${n}.svg apps/${icon}.svg\n") fromAndroid)}
   rm -r android
-  ${lib.concatStrings (lib.mapAttrsToList (icon: n: "test -e apps/${n}.svg && ln -s ${n}.svg apps/${icon}.svg\n") aliases)}
+  ${lib.concatStrings (lib.mapAttrsToList (icon: n: "test -e apps/${n}.svg\nln -s ${n}.svg apps/${icon}.svg\n") aliases)}
   ${lib.concatStrings (lib.mapAttrsToList (n: f: "rm -f apps/${n}.svg; install -m644 ${f} apps/${n}.svg\n") apps)}
   # Aliases of an icon that was not copied: Breeze's own copy answers.
   find -L . -type l -delete

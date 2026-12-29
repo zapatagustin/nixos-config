@@ -6,9 +6,16 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-HEX = re.compile(r"#(?:[0-9a-f]{6}|[0-9a-f]{3})\b", re.I)
-# What KDE repaints by itself, and references that only look like colours.
-KEEP = re.compile(r"\.ColorScheme-\w+\s*\{[^}]*\}|url\(#[^)]*\)|href=\"#[^\"]*\"|\bid=\"[^\"]*\"")
+# The names are the ones Breeze uses.
+NAMES = {"black": (0, 0, 0), "white": (255, 255, 255), "silver": (192, 192, 192), "yellow": (255, 255, 0)}
+COLOUR = re.compile(
+    r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3})\b|rgb\([^)]*\)"
+    rf"|(?<=[\":\s])(?:{'|'.join(NAMES)})(?=[\";\s}}])", re.I)
+# What KDE repaints by itself, references that only look like colours, and masks,
+# where the lightness is the opacity.
+KEEP = re.compile(
+    r"\.ColorScheme-\w+\s*\{[^}]*\}|url\(#[^)]*\)|href=\"#[^\"]*\"|\bid=\"[^\"]*\""
+    r"|<mask\b.*?</mask>", re.S)
 
 
 def lines(svg, colour, width):
@@ -43,17 +50,23 @@ def lines(svg, colour, width):
 
 
 def tone(colour, tones):
-    digits = colour[1:] if len(colour) == 7 else "".join(c * 2 for c in colour[1:])
-    r, g, b = (int(digits[i:i + 2], 16) for i in (0, 2, 4))
-    lightness = (0.299 * r + 0.587 * g + 0.114 * b) / 256
-    return tones[int(lightness * len(tones))]
+    alpha = ""
+    if colour[0] == "#":
+        digits = colour[1:] if len(colour) > 4 else "".join(c * 2 for c in colour[1:])
+        rgb, alpha = [int(digits[i:i + 2], 16) for i in (0, 2, 4)], digits[6:]
+    elif colour[:4].lower() == "rgb(":
+        rgb = [float(v[:-1]) * 2.55 if v.endswith("%") else float(v) for v in re.split(r"[\s,]+", colour[4:-1].strip())]
+    else:
+        rgb = NAMES[colour.lower()]
+    lightness = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 256
+    return tones[int(lightness * len(tones))] + alpha
 
 
 def toned(svg, tones):
     out, end = [], 0
     for keep in [*KEEP.finditer(svg), None]:
         start = keep.start() if keep else len(svg)
-        out.append(HEX.sub(lambda m: tone(m[0], tones), svg[end:start]))
+        out.append(COLOUR.sub(lambda m: tone(m[0], tones), svg[end:start]))
         if keep:
             out.append(keep[0])
             end = keep.end()
@@ -64,6 +77,8 @@ def check():
     tones = ["#111111", "#222222", "#333333", "#444444"]
     svg = '<g id="abc"/>.ColorScheme-Text{color:#ffffff;}<use href="#fff"/><path fill="#fff" stroke="#3daee9"/><path fill="url(#aaa)" stroke="#000000"/>'
     assert toned(svg, tones) == '<g id="abc"/>.ColorScheme-Text{color:#ffffff;}<use href="#fff"/><path fill="#444444" stroke="#333333"/><path fill="url(#aaa)" stroke="#111111"/>'
+    svg = '<mask><path fill="#fff"/></mask><path fill="white" style="fill:rgb(0%,0%,0%);stroke:#ffffff80"/>'
+    assert toned(svg, tones) == '<mask><path fill="#fff"/></mask><path fill="#444444" style="fill:#111111;stroke:#44444480"/>'
     line = lines('<svg xmlns="http://www.w3.org/2000/svg"><defs><style>.a,.b{fill:none;stroke:#fff}.b{stroke-width:2px}</style></defs><path class="b" d="M0 0"/><path fill="#000" d="M1 1"/></svg>', "#abcdef", "3")
     assert '<path class="ColorScheme-Text" d="M0 0" style="fill:none;stroke:currentColor;stroke-width:3" />' in line, line
     assert '<path d="M1 1" class="ColorScheme-Text" style="fill:currentColor" />' in line, line
