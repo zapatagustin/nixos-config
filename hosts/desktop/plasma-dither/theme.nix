@@ -1,8 +1,8 @@
 # The Plasma package: two global themes over one decoration, one Plasma Style and
-# one wallpaper. Only the colour scheme differs between dark and light.
+# one wallpaper. Only the colour scheme and the icons differ between dark and light.
 #
 # Store files all carry mtime 1, which KSvg uses to invalidate its element cache:
-# after changing frame.svg, remove ~/.cache/ksvg-elements* and restart plasmashell.
+# after changing frame.svg or tasks.svg, remove ~/.cache/ksvg-elements* and restart plasmashell.
 { lib, runCommandLocal, callPackage, writeText, replaceVars, dark, light, font, cursorTheme }:
 let
   json = name: value: writeText name (builtins.toJSON value);
@@ -12,17 +12,17 @@ let
   black = dark.base00;
 
   variants = {
-    dark = { id = "dither-dark"; scheme = "DitherDark"; name = "Dither Dark"; icons = "breeze-dark"; c = dark; ink = dark.base04; shadow = dark.base03; contrast = "0.25"; };
-    light = { id = "dither-light"; scheme = "DitherLight"; name = "Dither Light"; icons = "breeze"; c = light; ink = black; shadow = black; contrast = "0.8"; };
+    dark = { id = "dither-dark"; scheme = "DitherDark"; name = "Dither Dark"; base = "breeze-dark"; c = dark; text = dark.base06; dim = dark.base0D; ink = dark.base04; shadow = dark.base03; line = dark.base03; folder = dark.base0D; paper = dark.base05; print = dark.base02; contrast = "0.25"; };
+    light = { id = "dither-light"; scheme = "DitherLight"; name = "Dither Light"; base = "breeze"; c = light; text = light.base07; dim = light.base0F; ink = black; shadow = black; line = light.base0F; folder = dark.base0E; paper = light.base02; print = black; contrast = "0.8"; };
   };
 
-  colorScheme = { scheme, name, c, ink, shadow, contrast, ... }:
+  colorScheme = { scheme, name, c, text, dim, ink, shadow, line, contrast, ... }:
     let
       set = attrs: {
         BackgroundNormal = c.base01;
         BackgroundAlternate = c.base02;
-        ForegroundNormal = c.base06;
-        ForegroundInactive = c.base0D;
+        ForegroundNormal = text;
+        ForegroundInactive = dim;
         ForegroundActive = c.base0A;
         ForegroundLink = c.base0A;
         ForegroundVisited = c.base0E;
@@ -44,8 +44,10 @@ let
       "Colors:Header][Inactive" = set { };
       "Colors:Selection" = set ({ BackgroundNormal = gold; BackgroundAlternate = gold; }
         // lib.mapAttrs' (n: lib.nameValuePair "Foreground${n}") onGold);
-      # The decoration roles carry the frame's ink and shadow (frame.svg).
-      "Colors:Tooltip" = set { DecorationFocus = ink; DecorationHover = shadow; };
+      # Roles no tooltip uses carry the frame's ink and shadow (frame.svg), the line
+      # under an open window's task button (tasks.svg) and the fill of a desktop with
+      # windows in the pager (applets.nix).
+      "Colors:Tooltip" = set { DecorationFocus = ink; DecorationHover = shadow; ForegroundPositive = line; ForegroundNeutral = c.base02; };
       # Logout and lock screens: dark in both themes, as Breeze does.
       "Colors:Complementary" = set {
         BackgroundNormal = black;
@@ -61,7 +63,7 @@ let
       };
       WM = {
         activeBackground = c.base01;
-        activeForeground = c.base06;
+        activeForeground = text;
         activeBlend = ink;
         inactiveBackground = c.base01;
         inactiveForeground = c.base04;
@@ -90,7 +92,7 @@ let
       };
     });
 
-  lookAndFeel = { id, scheme, name, icons, ... }: {
+  lookAndFeel = { id, scheme, name, ... }: {
     metadata = json "metadata.json" {
       KPackageStructure = "Plasma/LookAndFeel";
       KPlugin = { Id = id; Name = name; Description = "The dither palette"; };
@@ -103,7 +105,7 @@ let
       ColorScheme=${scheme}
 
       [kdeglobals][Icons]
-      Theme=${icons}
+      Theme=${id}
 
       [plasmarc][Theme]
       name=dither
@@ -121,7 +123,13 @@ let
   };
 
   installVariant = v:
-    let l = lookAndFeel v; in ''
+    let
+      l = lookAndFeel v;
+      icons = iconTheme { inherit (v) id name base folder paper; ink = v.print; };
+    in
+    ''
+      mkdir -p $out/share/icons
+      cp -r ${icons}/share/icons/${v.id} $out/share/icons/
       install -Dm644 ${colorScheme v} $out/share/color-schemes/${v.scheme}.colors
       install -Dm644 ${l.metadata} $out/share/plasma/look-and-feel/${v.id}/metadata.json
       install -Dm644 ${l.defaults} $out/share/plasma/look-and-feel/${v.id}/contents/defaults
@@ -135,6 +143,7 @@ let
     KPackageStructure = "KWin/Decoration";
     KPlugin = { Id = "dither"; Name = "Dither"; };
   };
+  iconTheme = callPackage ./icons.nix { };
   frame = margin: replaceVars ./frame.svg { inherit margin; };
   wallpaper = callPackage ./wallpaper.nix { inherit dark light font; };
 in
@@ -146,6 +155,7 @@ runCommandLocal "dither-plasma" { passthru = { inherit wallpaper; }; } ''
   # solid/ is what the panel shows when it is opaque.
   style=$out/share/plasma/desktoptheme/dither
   install -Dm644 ${style} $style/metadata.json
+  install -Dm644 ${./tasks.svg} $style/widgets/tasks.svg
   for root in $style $style/solid; do
     install -Dm644 ${frame "4"} $root/widgets/panel-background.svg
     install -Dm644 ${frame "8"} $root/dialogs/background.svg

@@ -9,6 +9,7 @@ Decoration {
     id: root
 
     readonly property bool flat: decoration.client.maximized
+    // The bar alone. Above it goes the outline, below it a 1px rule.
     readonly property int titleHeight: 28
     // KWin clips the client to a rectangle and Aurorae cannot change that, so
     // the bottom corners are rounded inside this strip, below the client.
@@ -28,10 +29,10 @@ Decoration {
 
     Component.onCompleted: {
         borders.setBorders(1);
-        borders.setTitle(titleHeight);
+        borders.setTitle(titleHeight + 2);
         borders.bottom = lip;
         maximizedBorders.setAllBorders(0);
-        maximizedBorders.setTitle(titleHeight);
+        maximizedBorders.setTitle(titleHeight + 1);
         // Never 0: Aurorae copies the shadow from these strips.
         padding.left = 1;
         padding.top = 1;
@@ -70,6 +71,7 @@ Decoration {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.margins: frame.border.width
             height: root.titleHeight
 
             Text {
@@ -77,7 +79,8 @@ Decoration {
 
                 readonly property int room: buttons.x - 40
 
-                x: Math.round((buttons.x - width) / 2)
+                // Centred between the ends of the two stripes.
+                x: Math.round((10 + buttons.x - 8 - width) / 2)
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(Math.ceil(implicitWidth), room)
                 text: decoration.client.caption
@@ -101,7 +104,7 @@ Decoration {
                 anchors.left: title.right
                 anchors.leftMargin: 8
                 anchors.right: buttons.left
-                anchors.rightMargin: 6
+                anchors.rightMargin: 8
             }
 
             Row {
@@ -115,19 +118,19 @@ Decoration {
                 TitleButton {
                     buttonType: DecorationOptions.DecorationButtonMinimize
                     visible: decoration.client.minimizeable
-                    points: [[4, 7], [10, 13], [16, 7]]
+                    points: [[6, 8], [10, 12], [14, 8]]
                     ink: options.fontColor
                 }
                 TitleButton {
                     buttonType: DecorationOptions.DecorationButtonMaximizeRestore
                     visible: decoration.client.maximizeable
-                    points: decoration.client.maximized ? [[10, 5], [15, 10], [10, 15], [5, 10], [10, 5]] : [[4, 13], [10, 7], [16, 13]]
+                    points: decoration.client.maximized ? [[10, 6], [14, 10], [10, 14], [6, 10], [10, 6]] : [[6, 12], [10, 8], [14, 12]]
                     ink: options.fontColor
                 }
                 TitleButton {
                     buttonType: DecorationOptions.DecorationButtonClose
                     visible: decoration.client.closeable
-                    points: [[5, 5], [15, 15], null, [15, 5], [5, 15]]
+                    points: [[6.5, 6.5], [13.5, 13.5], null, [13.5, 6.5], [6.5, 13.5]]
                     ink: options.fontColor
                 }
             }
@@ -135,7 +138,7 @@ Decoration {
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.bottom: parent.bottom
+                anchors.top: parent.bottom
                 height: 1
                 color: root.ink
             }
@@ -145,7 +148,8 @@ Decoration {
     }
 
     component Stripes: Column {
-        anchors.verticalCenter: parent.verticalCenter
+        // 13px in 28: the odd pixel goes above, level with the text.
+        y: Math.ceil((parent.height - height) / 2)
         visible: decoration.client.active && width > 12
         spacing: 2
         Repeater {
