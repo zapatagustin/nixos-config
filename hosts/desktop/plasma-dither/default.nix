@@ -16,8 +16,10 @@ let
     cursorTheme = tokens.cursor.name;
   };
 
+  applets = pkgs.callPackage ./applets.nix { };
+
   layout = "${config.xdg.configHome}/plasma-org.kde.plasma.desktop-appletsrc";
-  stamp = "${config.xdg.stateHome}/dither/setup-v1";
+  stamp = "${config.xdg.stateHome}/dither/setup-v2";
   panelScript = pkgs.replaceVars ./panel.js {
     wallpaper = "file://${config.home.profileDirectory}/share/wallpapers/dither-planets/";
     pixelFont = tokens.fonts.monospace.name;
@@ -26,17 +28,27 @@ in
 {
   imports = [ ./apps.nix ];
 
-  home.packages = [ theme ];
+  # The pager replaces the stock one, whose thumbnails for nine desktops fill the
+  # panel. The swap is by hand: panel.js only configures it.
+  home.packages = [ theme applets.pager applets.clock ];
 
   # The pair that Plasma's light/dark switch and its day/night schedule choose from
   # (System Settings, Quick Settings). Which one is active stays the user's.
-  qt.kde.settings.kdeglobals.KDE = {
-    DefaultDarkLookAndFeel = "dither-dark";
-    DefaultLightLookAndFeel = "dither-light";
+  qt.kde.settings = {
+    kdeglobals = {
+      KDE = {
+        DefaultDarkLookAndFeel = "dither-dark";
+        DefaultLightLookAndFeel = "dither-light";
+      };
+      General = lib.genAttrs [ "font" "menuFont" "toolBarFont" ]
+        (_: "${tokens.fonts.sansSerif.name},9.75,-1,5,400,0,0,0,0,0,0,0,0,0,0,1");
+    };
+    plasmanotifyrc.Notifications.PopupPosition = "TopRight";
   };
 
   # Once: the theme, the panel and the wallpaper are state Plasma owns, and the
-  # user keeps editing them. The previous layout stays beside it as *.before-dither.
+  # user keeps editing them. The previous layout stays beside it as *.before-dither-v2.
+  # A new stamp name makes it run once more, and starts from the dark theme again.
   systemd.user.services.dither-setup = {
     Unit = {
       Description = "Apply the dither theme and panel layout to Plasma (once)";
@@ -56,8 +68,8 @@ in
         runtimeInputs = with pkgs; [ glib coreutils systemd kdePackages.plasma-workspace ];
         text = ''
           gdbus wait --session --timeout 60 org.kde.plasmashell
-          if [ -e "${layout}" ] && [ ! -e "${layout}.before-dither" ]; then
-            cp "${layout}" "${layout}.before-dither"
+          if [ -e "${layout}" ] && [ ! -e "${layout}.before-dither-v2" ]; then
+            cp "${layout}" "${layout}.before-dither-v2"
           fi
           # Fails while plasmashell is still loading (panel.js); then nothing else runs.
           busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell \

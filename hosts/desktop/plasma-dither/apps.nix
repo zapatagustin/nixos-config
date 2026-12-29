@@ -114,6 +114,7 @@ in
     main = {
       initial-color-theme = lib.mkForce [ ];
       include = "${stateDir}/foot.ini";
+      pad = "6x6";
     };
     colors-light = {
       alpha = config.stylix.opacity.terminal;

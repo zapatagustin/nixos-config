@@ -1,5 +1,6 @@
-// Runs once inside plasmashell (default.nix, dither-setup.service). It only
-// configures widgets that are already on the panel: it adds and removes nothing.
+// Runs once inside plasmashell (default.nix, dither-setup.service). It configures
+// the widgets already on the panel, trades the stock clock for the one of
+// applets.nix, in the same place, and takes out the show-desktop strip.
 const wallpaper = "@wallpaper@";
 const pixelFont = "@pixelFont@";
 
@@ -15,18 +16,41 @@ function set(widget, group, values) {
 }
 
 for (const panel of panels()) {
+    for (const stock of panel.widgets("org.kde.plasma.digitalclock")) {
+        const clock = panel.addWidget("org.kde.plasma.digitalclock.dither");
+        if (clock instanceof Error)
+            throw clock;
+        clock.index = stock.index;
+        stock.remove();
+    }
+    for (const strip of panel.widgets("org.kde.plasma.showdesktop"))
+        strip.remove();
+
+    for (const menu of panel.widgets("org.kde.plasma.kickoff")) {
+        set(menu, "General", { icon: "dither-menu" });
+        menu.reloadConfig();
+    }
+    for (const tasks of panel.widgets("org.kde.plasma.icontasks")) {
+        // Buttons are as wide as the panel is tall (46) plus this many times the side
+        // margins of tasks.svg (4 + 4): -1 makes them 38.
+        set(tasks, "General", {
+            iconSpacing: -1,
+            launchers: ["applications:foot.desktop", "preferred://filemanager", "applications:zen-beta.desktop"]
+        });
+        tasks.reloadConfig();
+    }
     for (const pager of panel.widgets("org.dhruv8sh.kara")) {
         // Text labels, Chinese numerals, a rounded fill on the current desktop.
         set(pager, "general", { type: 1, highlightType: 2, spacing: 2 });
-        set(pager, "type2", { labelSource: 7, fixedLen: 26 });
+        set(pager, "type2", { labelSource: 7, fixedLen: 26, fontSize: 16, activeFontSize: 16, activeBold: false });
         // Dark ink on the gold fill in both themes; the rest follows the scheme.
         set(pager, "appearance", { defaultAltTextColors: false, altColor: "#16130D" });
         set(pager, "highlights", { sqDefaultSize: false, sqHighlightWidth: 26, sqHighlightHeight: 26, sqHighlightRadius: 4 });
         pager.reloadConfig();
     }
-    for (const clock of panel.widgets("org.kde.plasma.digitalclock")) {
+    for (const clock of panel.widgets("org.kde.plasma.digitalclock.dither")) {
         set(clock, "Appearance", {
-            autoFontAndSize: false, fontFamily: pixelFont, fontSize: 12, use24hFormat: 2,
+            autoFontAndSize: false, fontFamily: pixelFont, fontSize: 16, use24hFormat: 2,
             // The trailing spaces are the gap to the time.
             showDate: true, dateDisplayFormat: 1, dateFormat: "custom", customDateFormat: "ddd d MMM  "
         });
