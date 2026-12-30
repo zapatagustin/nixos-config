@@ -206,6 +206,23 @@ in
   # It cannot take boot.kernelPatches.
   boot.kernelPackages = lib.mkForce pkgs.linuxPackages_cachyos-eac-bin;
 
+  # On some boots the monitor answers the EDID read with all 0xff bytes. amdgpu
+  # does not retry a bad checksum, so the session stays at 640x480 until the
+  # cable is replugged. Load the monitor's own EDID from the initrd (where amdgpu
+  # starts) instead of reading it over HDMI. The file is a dump of
+  # /sys/class/drm/card1-HDMI-A-1/edid with the text serial number blanked; it
+  # keeps the AMD block FreeSync needs. It applies to whatever is plugged into
+  # HDMI-A-1: remove this block or replace the file when the monitor changes.
+  hardware.display = {
+    edid.packages = [
+      (pkgs.runCommand "edid-lf27t35" { } ''
+        install -Dm444 ${./lf27t35-edid.bin} $out/lib/firmware/edid/lf27t35.bin
+      '')
+    ];
+    outputs."HDMI-A-1".edid = "lf27t35.bin";
+  };
+  boot.initrd.extraFirmwarePaths = [ "edid/lf27t35.bin" ];
+
   # Process priorities from CachyOS's rule set (ananicy-cpp runs on the current
   # install). Off in modules/performance for the laptops, on here.
   services.ananicy = {
