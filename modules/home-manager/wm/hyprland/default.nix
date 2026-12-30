@@ -79,6 +79,13 @@ let
     text = builtins.readFile ./scripts/audio-device-watcher.sh;
   };
 
+  # Seeds keepassxc.ini before keepassxc.service starts; see the script.
+  keepassxcDefaults = pkgs.writeShellApplication {
+    name = "keepassxc-defaults";
+    runtimeInputs = with pkgs; [ coreutils diffutils gawk ];
+    text = builtins.readFile ./scripts/keepassxc-defaults.sh;
+  };
+
   # `hl.dsp.dpms` with a non-table argument silently means TOGGLE — see
   # tableToggleAction in Hyprland's src/config/lua/bindings/LuaBindingsInternal.cpp, which
   # returns TOGGLE_ACTION_TOGGLE when arg 1 is not a table. So `hl.dsp.dpms("on")` parses,
@@ -598,11 +605,17 @@ in
       # so block until the watcher's name exists; on timeout the unit fails and
       # Restart retries. After=quickshell.service would only order the exec,
       # not the QML load that registers the name.
-      ExecStartPre = "${pkgs.glib.bin}/bin/gdbus wait --session --timeout 10 org.kde.StatusNotifierWatcher";
+      ExecStartPre = [
+        "${pkgs.glib.bin}/bin/gdbus wait --session --timeout 10 org.kde.StatusNotifierWatcher"
+        # "-": a settings file that cannot be seeded must not keep the password
+        # manager from starting.
+        "-${lib.getExe keepassxcDefaults}"
+      ];
       # Start hidden in the tray, no prompt at login. The database stays locked
       # until the browser extension asks for it, which pops up only the unlock
-      # dialog. Needs GUI/ShowTrayIcon=true in keepassxc.ini (app-owned):
-      # without a tray icon the window is minimized instead of hidden.
+      # dialog. Needs GUI/ShowTrayIcon=true in keepassxc.ini, which
+      # keepassxc-defaults seeds: without a tray icon the window is minimized
+      # instead of hidden.
       ExecStart = "${pkgs.keepassxc}/bin/keepassxc --minimized";
       Restart = "on-failure";
       RestartSec = 2;

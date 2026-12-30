@@ -542,6 +542,36 @@
             ${hmCfg.xdg.stateHome}/dither 2>&1 | tee $out
         '';
 
+      # keepassxc-defaults edits a file KeePassXC owns, which can hold a private key
+      # and the user's own choices, so the BUILT script runs against the three
+      # shapes it meets: no file, a file it must extend, and choices it must keep.
+      keepassxcDefaults =
+        let
+          hmCfg = nixosConfigurations.desktop.config.home-manager.users.desktop;
+          pre = pkgs.lib.last hmCfg.systemd.user.services.keepassxc.Service.ExecStartPre;
+        in
+        pkgs.runCommand "keepassxc-defaults" { } ''
+          seed=${pkgs.lib.removePrefix "-" pre}
+          export HOME=$PWD XDG_CONFIG_HOME=$PWD/config
+          ini=$XDG_CONFIG_HOME/keepassxc/keepassxc.ini
+          expect() { diff -u - "$ini" || { echo "keepassxc-defaults: $1" >&2; exit 1; }; }
+
+          $seed
+          printf '\n[Browser]\nEnabled=true\n\n[GUI]\nShowTrayIcon=true\nMinimizeOnClose=true\n' |
+            expect "wrong file on first run"
+
+          printf '[General]\nConfigVersion=2\n\n[GUI]\nTrayIconAppearance=x\n\n[KeeShare]\nOwn="a=b\\n"\n' >"$ini"
+          $seed
+          printf '[General]\nConfigVersion=2\n\n[GUI]\nShowTrayIcon=true\nMinimizeOnClose=true\nTrayIconAppearance=x\n\n[KeeShare]\nOwn="a=b\\n"\n\n[Browser]\nEnabled=true\n' |
+            expect "existing settings lost or keys not added"
+
+          printf '[Browser]\nEnabled=false\n\n[GUI]\nMinimizeOnClose=false\nShowTrayIcon=false\n' >"$ini"
+          cp "$ini" chosen
+          $seed
+          expect "a choice made in the GUI was overwritten" <chosen
+          echo ok | tee $out
+        '';
+
       # The brightness gamma exists twice and only one copy can come from Nix.
       # scripts/brightness.sh gets it substituted at build time, but the bar's
       # Brightness.qml has to carry a literal: quickshell/ is deployed as ONE
@@ -615,6 +645,7 @@
         nvim-mux = nvimMux;
         nvim-follows-background = nvimFollowsBackground;
         dither-sync = ditherSync;
+        keepassxc-defaults = keepassxcDefaults;
       };
     };
 }
